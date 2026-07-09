@@ -53,8 +53,9 @@ Everyone — including leaders and admins — records attendance the same way.
 | Sessions, semester lifecycle, CSV export | — | — | yes |
 
 Reason routing: member → their section leader; section leader → all admins
-(first to act wins); admin → their own section leader. No
-conflict-of-interest handling by design (owner's decision).
+(first to act wins); admin → their own section leader. If the submitter's
+section has no leader (early setup, vacancy), the reason routes to all admins.
+No conflict-of-interest handling by design (owner's decision).
 
 ## 4. Data model
 
@@ -103,8 +104,9 @@ complex UI.
   inline buttons → status `pending`; admins notified). Known user: main menu.
   Open registration with admin approval (owner's decision).
 - **Check-in** — main menu shows a native location-request button whenever a
-  session the member is expected at is open. On location received, validate
-  in order:
+  session the member is expected at is open. If more than one such session is
+  open simultaneously, the bot first asks which session via inline buttons.
+  On location received, validate in order:
   1. session open,
   2. GPS `horizontal_accuracy` <= 100 m,
   3. haversine distance to venue <= session `radius_m` (default 150 m).
