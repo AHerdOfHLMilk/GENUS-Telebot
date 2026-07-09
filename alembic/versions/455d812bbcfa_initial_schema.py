@@ -38,7 +38,7 @@ def upgrade() -> None:
     )
     op.create_table('members',
     sa.Column('id', sa.Integer(), nullable=False),
-    sa.Column('telegram_id', sa.Integer(), nullable=False),
+    sa.Column('telegram_id', sa.BigInteger(), nullable=False),
     sa.Column('full_name', sa.String(length=200), nullable=False),
     sa.Column('role', sa.String(length=20), nullable=False),
     sa.Column('section_group_id', sa.Integer(), nullable=True),
