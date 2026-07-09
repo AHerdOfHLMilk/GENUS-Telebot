@@ -9,6 +9,9 @@ def get_database_session(request: Request):
     try:
         yield database_session
         database_session.commit()
+    except Exception:
+        database_session.rollback()
+        raise
     finally:
         database_session.close()
 

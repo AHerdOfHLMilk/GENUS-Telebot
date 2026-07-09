@@ -20,8 +20,15 @@ def _verify_hash_and_age(fields, received_hash, secret_key, current_unix_time, m
     auth_date_text = fields.get("auth_date")
     if auth_date_text is None:
         raise WebAuthError("missing auth_date")
-    if current_unix_time - int(auth_date_text) > max_age_seconds:
+    try:
+        auth_date_value = int(auth_date_text)
+    except ValueError as parse_error:
+        raise WebAuthError("invalid auth_date") from parse_error
+    auth_age_seconds = current_unix_time - auth_date_value
+    if auth_age_seconds > max_age_seconds:
         raise WebAuthError("auth data too old")
+    if auth_age_seconds < 0:
+        raise WebAuthError("auth data is from the future")
 
 
 def verify_init_data(init_data, bot_token, current_unix_time, max_age_seconds=86400):
@@ -32,7 +39,10 @@ def verify_init_data(init_data, bot_token, current_unix_time, max_age_seconds=86
     secret_key = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
     _verify_hash_and_age(parsed_fields, received_hash, secret_key, current_unix_time, max_age_seconds)
     if "user" in parsed_fields:
-        parsed_fields["user"] = json.loads(parsed_fields["user"])
+        try:
+            parsed_fields["user"] = json.loads(parsed_fields["user"])
+        except ValueError as decode_error:
+            raise WebAuthError("invalid user payload") from decode_error
     return parsed_fields
 
 
@@ -57,4 +67,7 @@ def read_session_cookie_value(cookie_value, cookie_secret, max_age_seconds=43200
         cookie_payload = serializer.loads(cookie_value, max_age=max_age_seconds)
     except (BadSignature, SignatureExpired) as signature_error:
         raise WebAuthError("invalid session cookie") from signature_error
-    return cookie_payload["member_id"]
+    member_id = cookie_payload.get("member_id")
+    if member_id is None:
+        raise WebAuthError("session cookie missing member_id")
+    return member_id
