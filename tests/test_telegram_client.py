@@ -37,3 +37,21 @@ def test_recording_client_captures_calls():
     recording_client = RecordingTelegramClient()
     recording_client.send_message(chat_id=5, text="hi")
     assert recording_client.sent == [("sendMessage", {"chat_id": 5, "text": "hi"})]
+
+
+def test_network_error_wrapped_in_telegram_api_error():
+    def fake_handler(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    client = TelegramClient("TESTTOKEN", transport=httpx.MockTransport(fake_handler))
+    with pytest.raises(TelegramApiError):
+        client.send_message(chat_id=1, text="x")
+
+
+def test_non_json_response_wrapped_in_telegram_api_error():
+    def fake_handler(request):
+        return httpx.Response(502, text="<html>Bad Gateway</html>")
+
+    client = TelegramClient("TESTTOKEN", transport=httpx.MockTransport(fake_handler))
+    with pytest.raises(TelegramApiError):
+        client.send_message(chat_id=1, text="x")
