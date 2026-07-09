@@ -34,6 +34,15 @@ def assign_registration_section(database_session, member, section_group_id):
     member.section_group_id = section_group_id
     member.pending_action = None
     database_session.flush()
+    record_audit(
+        database_session,
+        actor_id=member.id,
+        action="member.register_section",
+        entity="member",
+        entity_id=member.id,
+        before_payload={"section_group_id": None},
+        after_payload={"section_group_id": section_group_id},
+    )
 
 
 def approve_member(database_session, actor, member):
@@ -111,10 +120,14 @@ def create_group(database_session, actor, name, kind):
 def set_group_membership(database_session, actor, group, member_ids):
     existing_rows = database_session.query(GroupMember).filter_by(group_id=group.id).all()
     previous_member_ids = [row.member_id for row in existing_rows]
+    requested_member_ids = set(member_ids)
     for row in existing_rows:
-        database_session.delete(row)
+        if row.member_id not in requested_member_ids:
+            database_session.delete(row)
+    already_present_member_ids = set(previous_member_ids)
     for member_id in member_ids:
-        database_session.add(GroupMember(group_id=group.id, member_id=member_id))
+        if member_id not in already_present_member_ids:
+            database_session.add(GroupMember(group_id=group.id, member_id=member_id))
     database_session.flush()
     record_audit(
         database_session,
@@ -152,7 +165,8 @@ def find_section_leader(database_session, section_group_id):
             role=MemberRole.SECTION_LEADER,
             status=MemberStatus.ACTIVE,
         )
-        .one_or_none()
+        .order_by(Member.id)
+        .first()
     )
 
 

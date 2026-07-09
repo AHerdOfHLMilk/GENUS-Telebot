@@ -46,6 +46,14 @@ def test_find_section_leader_returns_none_when_vacant(database_session):
     assert members_service.find_section_leader(database_session, section_group.id) is None
 
 
+def test_find_section_leader_tolerates_two_leaders(database_session):
+    section_group = make_section(database_session)
+    first_leader = make_member(database_session, section_group, role=MemberRole.SECTION_LEADER)
+    make_member(database_session, section_group, role=MemberRole.SECTION_LEADER)
+    resolved_leader = members_service.find_section_leader(database_session, section_group.id)
+    assert resolved_leader.id == first_leader.id
+
+
 def test_set_group_membership_replaces_rows(database_session, fixed_now):
     section_group = make_section(database_session)
     admin = make_member(database_session, section_group, role=MemberRole.ADMIN)
@@ -56,3 +64,25 @@ def test_set_group_membership_replaces_rows(database_session, fixed_now):
     members_service.set_group_membership(database_session, admin, custom_group, [member_b.id])
     remaining_rows = database_session.query(GroupMember).filter_by(group_id=custom_group.id).all()
     assert [row.member_id for row in remaining_rows] == [member_b.id]
+
+
+def test_set_group_membership_handles_overlap(database_session, fixed_now):
+    section_group = make_section(database_session)
+    admin = make_member(database_session, section_group, role=MemberRole.ADMIN)
+    member_a = make_member(database_session, section_group)
+    member_b = make_member(database_session, section_group)
+    custom_group = members_service.create_group(database_session, admin, "Overlap", GroupKind.CUSTOM)
+    members_service.set_group_membership(database_session, admin, custom_group, [member_a.id])
+    members_service.set_group_membership(database_session, admin, custom_group, [member_a.id, member_b.id])
+    remaining_rows = database_session.query(GroupMember).filter_by(group_id=custom_group.id).all()
+    assert sorted(row.member_id for row in remaining_rows) == sorted([member_a.id, member_b.id])
+
+
+def test_assign_registration_section_writes_audit(database_session, fixed_now):
+    from app.db.models import AuditLog
+    section_group = make_section(database_session)
+    member = members_service.start_registration(database_session, telegram_id=558)
+    members_service.save_registration_name(database_session, member, "Audit Test")
+    members_service.assign_registration_section(database_session, member, section_group.id)
+    audit_entry = database_session.query(AuditLog).filter_by(action="member.register_section").one()
+    assert audit_entry.actor_id == member.id

@@ -1006,16 +1006,16 @@ git commit -m "Add thin Telegram client and recording test helper"
   - `get_member_by_telegram_id(database_session, telegram_id) -> Member | None`
   - `start_registration(database_session, telegram_id) -> Member` — creates `Member(status=PENDING, full_name="", pending_action='{"kind": "awaiting_full_name"}')`; returns existing member unchanged if telegram_id known.
   - `save_registration_name(database_session, member, full_name) -> None` — sets name, sets `pending_action='{"kind": "awaiting_section_choice"}'`.
-  - `assign_registration_section(database_session, member, section_group_id) -> None` — sets section, clears `pending_action`.
+  - `assign_registration_section(database_session, member, section_group_id) -> None` — sets section, clears `pending_action`, audits `member.register_section` (self-action, actor is the registering member).
   - `approve_member(database_session, actor, member) -> None` — PENDING → ACTIVE, audits `member.approve`.
   - `set_member_role(database_session, actor, member, new_role) -> None` — audits `member.set_role`.
   - `set_member_section(database_session, actor, member, section_group_id) -> None` — audits `member.set_section`.
   - `remove_member(database_session, actor, member) -> None` — status REMOVED, audits.
   - `create_group(database_session, actor, name, kind) -> Group` — audits `group.create`.
-  - `set_group_membership(database_session, actor, group, member_ids) -> None` — replaces `GroupMember` rows for the group, audits with before/after id lists.
+  - `set_group_membership(database_session, actor, group, member_ids) -> None` — diff-based update: deletes `GroupMember` rows no longer requested, adds rows for newly requested member ids, leaves overlapping rows untouched (avoids issuing a DELETE+INSERT pair for the same composite key), audits with before/after id lists.
   - `list_sections(database_session) -> list[Group]` — active groups of kind SECTION.
   - `list_admins(database_session) -> list[Member]` — ACTIVE admins.
-  - `find_section_leader(database_session, section_group_id) -> Member | None` — ACTIVE member with role SECTION_LEADER in that section.
+  - `find_section_leader(database_session, section_group_id) -> Member | None` — ACTIVE member with role SECTION_LEADER in that section; if more than one exists (data anomaly), deterministically returns the lowest-id leader instead of raising.
   - `set_pending_action(database_session, member, pending_action_payload: dict | None) -> None` — JSON-encodes (or clears when None).
   - `read_pending_action(member) -> dict | None`.
 
@@ -1071,6 +1071,14 @@ def test_find_section_leader_returns_none_when_vacant(database_session):
     assert members_service.find_section_leader(database_session, section_group.id) is None
 
 
+def test_find_section_leader_tolerates_two_leaders(database_session):
+    section_group = make_section(database_session)
+    first_leader = make_member(database_session, section_group, role=MemberRole.SECTION_LEADER)
+    make_member(database_session, section_group, role=MemberRole.SECTION_LEADER)
+    resolved_leader = members_service.find_section_leader(database_session, section_group.id)
+    assert resolved_leader.id == first_leader.id
+
+
 def test_set_group_membership_replaces_rows(database_session, fixed_now):
     section_group = make_section(database_session)
     admin = make_member(database_session, section_group, role=MemberRole.ADMIN)
@@ -1081,6 +1089,28 @@ def test_set_group_membership_replaces_rows(database_session, fixed_now):
     members_service.set_group_membership(database_session, admin, custom_group, [member_b.id])
     remaining_rows = database_session.query(GroupMember).filter_by(group_id=custom_group.id).all()
     assert [row.member_id for row in remaining_rows] == [member_b.id]
+
+
+def test_set_group_membership_handles_overlap(database_session, fixed_now):
+    section_group = make_section(database_session)
+    admin = make_member(database_session, section_group, role=MemberRole.ADMIN)
+    member_a = make_member(database_session, section_group)
+    member_b = make_member(database_session, section_group)
+    custom_group = members_service.create_group(database_session, admin, "Overlap", GroupKind.CUSTOM)
+    members_service.set_group_membership(database_session, admin, custom_group, [member_a.id])
+    members_service.set_group_membership(database_session, admin, custom_group, [member_a.id, member_b.id])
+    remaining_rows = database_session.query(GroupMember).filter_by(group_id=custom_group.id).all()
+    assert sorted(row.member_id for row in remaining_rows) == sorted([member_a.id, member_b.id])
+
+
+def test_assign_registration_section_writes_audit(database_session, fixed_now):
+    from app.db.models import AuditLog
+    section_group = make_section(database_session)
+    member = members_service.start_registration(database_session, telegram_id=558)
+    members_service.save_registration_name(database_session, member, "Audit Test")
+    members_service.assign_registration_section(database_session, member, section_group.id)
+    audit_entry = database_session.query(AuditLog).filter_by(action="member.register_section").one()
+    assert audit_entry.actor_id == member.id
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
@@ -1128,6 +1158,15 @@ def assign_registration_section(database_session, member, section_group_id):
     member.section_group_id = section_group_id
     member.pending_action = None
     database_session.flush()
+    record_audit(
+        database_session,
+        actor_id=member.id,
+        action="member.register_section",
+        entity="member",
+        entity_id=member.id,
+        before_payload={"section_group_id": None},
+        after_payload={"section_group_id": section_group_id},
+    )
 
 
 def approve_member(database_session, actor, member):
@@ -1205,10 +1244,14 @@ def create_group(database_session, actor, name, kind):
 def set_group_membership(database_session, actor, group, member_ids):
     existing_rows = database_session.query(GroupMember).filter_by(group_id=group.id).all()
     previous_member_ids = [row.member_id for row in existing_rows]
+    requested_member_ids = set(member_ids)
     for row in existing_rows:
-        database_session.delete(row)
+        if row.member_id not in requested_member_ids:
+            database_session.delete(row)
+    already_present_member_ids = set(previous_member_ids)
     for member_id in member_ids:
-        database_session.add(GroupMember(group_id=group.id, member_id=member_id))
+        if member_id not in already_present_member_ids:
+            database_session.add(GroupMember(group_id=group.id, member_id=member_id))
     database_session.flush()
     record_audit(
         database_session,
@@ -1246,7 +1289,8 @@ def find_section_leader(database_session, section_group_id):
             role=MemberRole.SECTION_LEADER,
             status=MemberStatus.ACTIVE,
         )
-        .one_or_none()
+        .order_by(Member.id)
+        .first()
     )
 
 
@@ -1266,11 +1310,14 @@ def read_pending_action(member):
 
 - [ ] **Step 4: Run tests to verify they pass, then commit**
 
-Run: `python -m pytest tests/test_members_service.py -v` → 7 passed
+Run: `python -m pytest tests/test_members_service.py -v` → 10 passed
 ```bash
 git add app/services/members.py tests/test_members_service.py
 git commit -m "Add members service: registration, approval, roles, groups"
 ```
+
+Later hardened per review findings (audit on self-registration, deterministic section-leader
+lookup, diff-based group membership update) — see `.superpowers/sdd/task-5-report.md`.
 
 ---
 
