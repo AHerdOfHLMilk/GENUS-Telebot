@@ -35,7 +35,7 @@ Heroku (Eco dyno) ── FastAPI app (uvicorn)
   harmless.
 - Frontend: Jinja server-rendered pages + htmx partial updates + Chart.js.
   The attendance heatmap is a plain HTML table with colored cells.
-- Timezone: all business logic in Asia/Singapore; timestamps stored UTC.
+- Timezone: all business logic and stored datetimes are naive Singapore-local; timeutil.now_singapore() is the single clock.
 
 ## 3. Roles & permissions
 
