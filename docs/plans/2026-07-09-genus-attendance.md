@@ -929,8 +929,13 @@ class TelegramClient:
 
     def call_method(self, method_name, payload):
         url = f"{TELEGRAM_API_BASE}/bot{self.bot_token}/{method_name}"
-        response = self.http_client.post(url, json=payload)
-        response_body = response.json()
+        try:
+            response = self.http_client.post(url, json=payload)
+            response_body = response.json()
+        except httpx.HTTPError as http_error:
+            raise TelegramApiError(f"telegram request failed: {http_error}") from http_error
+        except ValueError as json_error:
+            raise TelegramApiError("telegram returned a non-JSON response") from json_error
         if not response_body.get("ok"):
             raise TelegramApiError(response_body.get("description", "unknown telegram error"))
         return response_body["result"]
