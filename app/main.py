@@ -1,10 +1,14 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
 
 from app.bot.telegram import TelegramClient
 from app.config import load_settings
 from app.db.session import build_session_factory, create_database_engine
+from app.web.routes.auth_routes import auth_router
+from app.web.routes.home import home_router
 from app.webhook import webhook_router
 
 
@@ -34,6 +38,10 @@ def create_app(settings=None, session_factory=None, telegram_client=None):
     application.state.session_factory = session_factory
     application.state.telegram_client = telegram_client
     application.include_router(webhook_router)
+    application.state.templates = Jinja2Templates(directory="app/web/templates")
+    application.mount("/static", StaticFiles(directory="app/web/static"), name="static")
+    application.include_router(auth_router)
+    application.include_router(home_router)
     return application
 
 

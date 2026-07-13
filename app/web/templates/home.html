@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Hi, {{ current_member.full_name }}</h2>
+{% if active_semester and member_statistics %}
+  <h3>{{ active_semester.name }}</h3>
+  <ul>
+    <li>Present: {{ member_statistics.num_present }}</li>
+    <li>Late: {{ member_statistics.num_late }}</li>
+    <li>Absent (excused): {{ member_statistics.num_absent_excused }}</li>
+    <li>Absent (unexcused/rejected): {{ member_statistics.num_absent_unexcused }}</li>
+    <li>Attendance rate: {{ "%.0f" | format(member_statistics.attendance_rate * 100) }}%</li>
+  </ul>
+{% else %}
+  <p>No active semester.</p>
+{% endif %}
+{% endblock %}
