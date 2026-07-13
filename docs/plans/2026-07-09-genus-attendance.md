@@ -2608,15 +2608,24 @@ def vetting_inline_keyboard(attendance_id):
 `app/bot/notifications.py`:
 ```python
 from app.bot.keyboards import main_menu_keyboard, vetting_inline_keyboard
+from app.bot.telegram import TelegramApiError
 from app.db.models import Group, Member, ReasonStatus
 from app.services.members import find_section_leader, list_admins
 from app.services.sessions import expected_member_ids
 from app.services.vetting import resolve_approvers
 
 
+def _send_ignoring_delivery_failure(telegram_client, chat_id, text, reply_markup=None):
+    try:
+        telegram_client.send_message(chat_id=chat_id, text=text, reply_markup=reply_markup)
+    except TelegramApiError:
+        pass
+
+
 def notify_admins_of_registration(database_session, telegram_client, new_member):
     for admin in list_admins(database_session):
-        telegram_client.send_message(
+        _send_ignoring_delivery_failure(
+            telegram_client,
             chat_id=admin.telegram_id,
             text=f"New registration: {new_member.full_name} — approve them in the dashboard.",
         )
@@ -2632,7 +2641,8 @@ def notify_approvers_of_reason(database_session, telegram_client, attendance_rec
         f"{rehearsal_session.title} {rehearsal_session.session_date}: \"{attendance_record.reason}\""
     )
     for approver in resolve_approvers(database_session, submitting_member):
-        telegram_client.send_message(
+        _send_ignoring_delivery_failure(
+            telegram_client,
             chat_id=approver.telegram_id,
             text=notification_text,
             reply_markup=vetting_inline_keyboard(attendance_record.id),
@@ -2641,7 +2651,8 @@ def notify_approvers_of_reason(database_session, telegram_client, attendance_rec
 
 def notify_member_of_decision(database_session, telegram_client, attendance_record, decision_text):
     submitting_member = database_session.get(Member, attendance_record.member_id)
-    telegram_client.send_message(
+    _send_ignoring_delivery_failure(
+        telegram_client,
         chat_id=submitting_member.telegram_id,
         text=decision_text,
     )
@@ -2650,7 +2661,8 @@ def notify_member_of_decision(database_session, telegram_client, attendance_reco
 def send_session_open_prompt(database_session, telegram_client, settings, rehearsal_session):
     for member_id in expected_member_ids(database_session, rehearsal_session):
         member = database_session.get(Member, member_id)
-        telegram_client.send_message(
+        _send_ignoring_delivery_failure(
+            telegram_client,
             chat_id=member.telegram_id,
             text=(
                 f"{rehearsal_session.title} today {rehearsal_session.start_time:%H:%M} @ "
@@ -2689,7 +2701,8 @@ def send_close_digests(database_session, telegram_client, rehearsal_session):
             if attendance_record.reason_status == ReasonStatus.PENDING:
                 num_pending += 1
         section_group = database_session.get(Group, section_group_id)
-        telegram_client.send_message(
+        _send_ignoring_delivery_failure(
+            telegram_client,
             chat_id=section_leader.telegram_id,
             text=(
                 f"{rehearsal_session.title} closed — {section_group.name}: "
