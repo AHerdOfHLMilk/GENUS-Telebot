@@ -3571,7 +3571,7 @@ git commit -m "Add vetting callbacks, webhook route, app factory, and dev poller
 
 **Interfaces:**
 - Consumes: sessions service (Task 6), notifications (Task 10), `now_singapore` (Task 1).
-- Produces: `run_session_transitions(session_factory, telegram_client, settings) -> None` — one sweep: opens every session in `list_sessions_awaiting_open(now)` (calls `open_session` + `send_session_open_prompt`), closes every session in `list_sessions_awaiting_close(now)` (calls `close_session` + `send_close_digests`), commits.
+- Produces: `run_session_transitions(session_factory, telegram_client, settings) -> None` — one sweep: opens every session in `list_sessions_awaiting_open(now)` (calls `open_session`, commits immediately, then calls `send_session_open_prompt`), closes every session in `list_sessions_awaiting_close(now)` (calls `close_session`, commits immediately, then calls `send_close_digests`). Commits each transition before sending its notification, ensuring state persists even if a notification send fails mid-sweep.
 - Produces: `start_scheduler(session_factory, telegram_client, settings) -> BackgroundScheduler` — APScheduler `BackgroundScheduler` with an interval job every 60 seconds running `run_session_transitions`.
 
 - [ ] **Step 1: Write the failing test**
@@ -3660,11 +3660,12 @@ def run_session_transitions(session_factory, telegram_client, settings):
         current_time = now_singapore()
         for rehearsal_session in list_sessions_awaiting_open(database_session, current_time):
             open_session(database_session, rehearsal_session)
+            database_session.commit()
             send_session_open_prompt(database_session, telegram_client, settings, rehearsal_session)
         for rehearsal_session in list_sessions_awaiting_close(database_session, current_time):
             close_session(database_session, rehearsal_session)
+            database_session.commit()
             send_close_digests(database_session, telegram_client, rehearsal_session)
-        database_session.commit()
     finally:
         database_session.close()
 
