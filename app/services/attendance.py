@@ -85,6 +85,10 @@ def declare_absence(database_session, member, rehearsal_session, reason_text, de
     if existing_row is not None:
         if existing_row.status == AttendanceStatus.PRESENT:
             raise CheckinRejection("You are already marked present for this session.")
+        if existing_row.status == AttendanceStatus.LATE:
+            raise CheckinRejection(
+                "You're already marked late for this session — reply with your late reason instead."
+            )
         existing_row.status = AttendanceStatus.ABSENT
         existing_row.reason = reason_text
         existing_row.reason_status = ReasonStatus.PENDING
@@ -120,6 +124,7 @@ def edit_attendance(database_session, actor, attendance_record, new_status, new_
     actor_is_admin = actor.role == MemberRole.ADMIN
     actor_leads_target_section = (
         actor.role == MemberRole.SECTION_LEADER
+        and actor.section_group_id is not None
         and actor.section_group_id == target_member.section_group_id
     )
     if not actor_is_admin and not actor_leads_target_section:
