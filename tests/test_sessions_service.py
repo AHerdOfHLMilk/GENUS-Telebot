@@ -2,7 +2,7 @@ from datetime import date, datetime, time
 
 import pytest
 
-from app.db.models import AttendanceStatus, GroupKind, ReasonStatus, SessionStatus, MemberRole
+from app.db.models import AttendanceStatus, Group, GroupKind, MemberStatus, ReasonStatus, SessionStatus, MemberRole
 from app.services import members as members_service
 from app.services import sessions as sessions_service
 from tests.factories import make_attendance, make_member, make_rehearsal_session, make_section, make_semester
@@ -96,3 +96,75 @@ def test_sessions_accepting_absence_includes_retro_window(database_session):
     outside_retro_window = datetime(2026, 8, 15, 22, 1)
     assert sessions_service.sessions_accepting_absence_for_member(database_session, member, inside_retro_window) == [closed_session]
     assert sessions_service.sessions_accepting_absence_for_member(database_session, member, outside_retro_window) == []
+
+
+def test_sessions_accepting_absence_at_exact_retro_deadline_is_included(database_session):
+    section_group = make_section(database_session)
+    member = make_member(database_session, section_group)
+    semester = make_semester(database_session)
+    closed_session = make_rehearsal_session(
+        database_session, semester, status=SessionStatus.CLOSED,
+        session_date=date(2026, 8, 14), end_time=time(22, 0),
+    )
+    exact_retro_deadline = datetime(2026, 8, 15, 22, 0)
+    assert sessions_service.sessions_accepting_absence_for_member(database_session, member, exact_retro_deadline) == [closed_session]
+
+
+def test_open_session_rejects_already_open_session(database_session):
+    semester = make_semester(database_session)
+    rehearsal_session = make_rehearsal_session(database_session, semester, status=SessionStatus.OPEN)
+    with pytest.raises(ValueError):
+        sessions_service.open_session(database_session, rehearsal_session)
+
+
+def test_open_session_succeeds_from_scheduled(database_session):
+    semester = make_semester(database_session)
+    rehearsal_session = make_rehearsal_session(database_session, semester, status=SessionStatus.SCHEDULED)
+    sessions_service.open_session(database_session, rehearsal_session)
+    assert rehearsal_session.status == SessionStatus.OPEN
+
+
+def test_close_session_rejects_scheduled_session(database_session):
+    semester = make_semester(database_session)
+    rehearsal_session = make_rehearsal_session(database_session, semester, status=SessionStatus.SCHEDULED)
+    with pytest.raises(ValueError):
+        sessions_service.close_session(database_session, rehearsal_session)
+
+
+def test_close_session_rejects_second_close(database_session):
+    semester = make_semester(database_session)
+    rehearsal_session = make_rehearsal_session(database_session, semester, status=SessionStatus.OPEN)
+    sessions_service.close_session(database_session, rehearsal_session)
+    assert rehearsal_session.status == SessionStatus.CLOSED
+    with pytest.raises(ValueError):
+        sessions_service.close_session(database_session, rehearsal_session)
+
+
+def test_expected_member_ids_rejects_unknown_group_kind(database_session):
+    section_group = make_section(database_session)
+    make_member(database_session, section_group)
+    semester = make_semester(database_session)
+    bogus_group = Group(name="Bogus", kind="bogus", active=True)
+    database_session.add(bogus_group)
+    database_session.flush()
+    bogus_session = make_rehearsal_session(database_session, semester, group=bogus_group)
+    with pytest.raises(ValueError):
+        sessions_service.expected_member_ids(database_session, bogus_session)
+
+
+def test_expected_members_whole_ensemble_excludes_pending(database_session):
+    section_group = make_section(database_session)
+    active_member = make_member(database_session, section_group)
+    make_member(database_session, section_group, status=MemberStatus.PENDING)
+    semester = make_semester(database_session)
+    rehearsal_session = make_rehearsal_session(database_session, semester, group=None)
+    assert sessions_service.expected_member_ids(database_session, rehearsal_session) == [active_member.id]
+
+
+def test_expected_members_section_scoped_excludes_pending(database_session):
+    section_group = make_section(database_session)
+    active_member = make_member(database_session, section_group)
+    make_member(database_session, section_group, status=MemberStatus.PENDING)
+    semester = make_semester(database_session)
+    sectional = make_rehearsal_session(database_session, semester, group=section_group)
+    assert sessions_service.expected_member_ids(database_session, sectional) == [active_member.id]

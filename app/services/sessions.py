@@ -94,18 +94,25 @@ def expected_member_ids(database_session, rehearsal_session):
     if target_group.kind == GroupKind.SECTION:
         section_members = active_members_query.filter_by(section_group_id=target_group.id).all()
         return [member.id for member in section_members]
-    membership_rows = database_session.query(GroupMember).filter_by(group_id=target_group.id).all()
-    member_ids_in_group = [row.member_id for row in membership_rows]
-    group_members = active_members_query.filter(Member.id.in_(member_ids_in_group)).all()
-    return [member.id for member in group_members]
+    elif target_group.kind == GroupKind.CUSTOM:
+        membership_rows = database_session.query(GroupMember).filter_by(group_id=target_group.id).all()
+        member_ids_in_group = [row.member_id for row in membership_rows]
+        group_members = active_members_query.filter(Member.id.in_(member_ids_in_group)).all()
+        return [member.id for member in group_members]
+    else:
+        raise ValueError(f"unknown group kind: {target_group.kind}")
 
 
 def open_session(database_session, rehearsal_session):
+    if rehearsal_session.status != SessionStatus.SCHEDULED:
+        raise ValueError("session is not scheduled")
     rehearsal_session.status = SessionStatus.OPEN
     database_session.flush()
 
 
 def close_session(database_session, rehearsal_session):
+    if rehearsal_session.status != SessionStatus.OPEN:
+        raise ValueError("session is not open")
     rehearsal_session.status = SessionStatus.CLOSED
     existing_rows = database_session.query(Attendance).filter_by(session_id=rehearsal_session.id).all()
     member_ids_with_records = {row.member_id for row in existing_rows}

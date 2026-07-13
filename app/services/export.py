@@ -39,7 +39,11 @@ def semester_csv_bytes(database_session, semester):
         if member.section_group_id is None:
             section_name = ""
         else:
-            section_name = database_session.get(Group, member.section_group_id).name
+            section_group = database_session.get(Group, member.section_group_id)
+            if section_group is None:
+                section_name = ""
+            else:
+                section_name = section_group.name
         data_row = [member.full_name, section_name]
         for rehearsal_session in session_list:
             if member.id not in expected_member_ids(database_session, rehearsal_session):

@@ -712,15 +712,23 @@ from app.db.models import AuditLog
 from app.timeutil import now_singapore
 
 
-def record_audit(database_session, actor_id, action, entity, entity_id, before_payload, after_payload):
-    if before_payload is None:
-        before_json = None
-    else:
-        before_json = json.dumps(before_payload)
-    if after_payload is None:
-        after_json = None
-    else:
-        after_json = json.dumps(after_payload)
+def _serialize_payload(payload: dict | None) -> str | None:
+    if payload is None:
+        return None
+    return json.dumps(payload)
+
+
+def record_audit(
+    database_session,
+    actor_id: int | None,
+    action: str,
+    entity: str,
+    entity_id: int | None,
+    before_payload: dict | None,
+    after_payload: dict | None,
+) -> AuditLog:
+    before_json = _serialize_payload(before_payload)
+    after_json = _serialize_payload(after_payload)
     audit_entry = AuditLog(
         actor_id=actor_id,
         action=action,
@@ -820,7 +828,7 @@ import math
 EARTH_RADIUS_M = 6371000.0
 
 
-def haversine_distance_meters(lat_a, lng_a, lat_b, lng_b):
+def haversine_distance_meters(lat_a: float, lng_a: float, lat_b: float, lng_b: float) -> float:
     lat_a_rad = math.radians(lat_a)
     lat_b_rad = math.radians(lat_b)
     delta_lat_rad = math.radians(lat_b - lat_a)
@@ -1160,6 +1168,7 @@ def save_registration_name(database_session, member, full_name):
 
 
 def assign_registration_section(database_session, member, section_group_id):
+    previous_section_group_id = member.section_group_id
     member.section_group_id = section_group_id
     member.pending_action = None
     database_session.flush()
@@ -1169,7 +1178,7 @@ def assign_registration_section(database_session, member, section_group_id):
         action="member.register_section",
         entity="member",
         entity_id=member.id,
-        before_payload={"section_group_id": None},
+        before_payload={"section_group_id": previous_section_group_id},
         after_payload={"section_group_id": section_group_id},
     )
 
@@ -1555,18 +1564,25 @@ def expected_member_ids(database_session, rehearsal_session):
     if target_group.kind == GroupKind.SECTION:
         section_members = active_members_query.filter_by(section_group_id=target_group.id).all()
         return [member.id for member in section_members]
-    membership_rows = database_session.query(GroupMember).filter_by(group_id=target_group.id).all()
-    member_ids_in_group = [row.member_id for row in membership_rows]
-    group_members = active_members_query.filter(Member.id.in_(member_ids_in_group)).all()
-    return [member.id for member in group_members]
+    elif target_group.kind == GroupKind.CUSTOM:
+        membership_rows = database_session.query(GroupMember).filter_by(group_id=target_group.id).all()
+        member_ids_in_group = [row.member_id for row in membership_rows]
+        group_members = active_members_query.filter(Member.id.in_(member_ids_in_group)).all()
+        return [member.id for member in group_members]
+    else:
+        raise ValueError(f"unknown group kind: {target_group.kind}")
 
 
 def open_session(database_session, rehearsal_session):
+    if rehearsal_session.status != SessionStatus.SCHEDULED:
+        raise ValueError("session is not scheduled")
     rehearsal_session.status = SessionStatus.OPEN
     database_session.flush()
 
 
 def close_session(database_session, rehearsal_session):
+    if rehearsal_session.status != SessionStatus.OPEN:
+        raise ValueError("session is not open")
     rehearsal_session.status = SessionStatus.CLOSED
     existing_rows = database_session.query(Attendance).filter_by(session_id=rehearsal_session.id).all()
     member_ids_with_records = {row.member_id for row in existing_rows}
@@ -2408,7 +2424,11 @@ def semester_csv_bytes(database_session, semester):
         if member.section_group_id is None:
             section_name = ""
         else:
-            section_name = database_session.get(Group, member.section_group_id).name
+            section_group = database_session.get(Group, member.section_group_id)
+            if section_group is None:
+                section_name = ""
+            else:
+                section_name = section_group.name
         data_row = [member.full_name, section_name]
         for rehearsal_session in session_list:
             if member.id not in expected_member_ids(database_session, rehearsal_session):

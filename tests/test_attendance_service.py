@@ -6,6 +6,7 @@ import pytest
 from app.db.models import AttendanceSource, AttendanceStatus, AuditLog, MemberRole, ReasonStatus, SessionStatus
 from app.services import attendance as attendance_service
 from app.services.attendance import CheckinRejection
+from app.services.geo import haversine_distance_meters
 from tests.factories import make_attendance, make_member, make_rehearsal_session, make_section, make_semester
 
 UCC_LAT = 1.30684
@@ -305,3 +306,63 @@ def test_declare_absence_at_exact_window_deadline_is_accepted(database_session):
         declared_at=datetime(2026, 8, 15, 22, 0),
     )
     assert attendance_record.reason_status == ReasonStatus.PENDING
+
+
+# --- Coverage: declare_absence on a SCHEDULED session (advance declaration) ---
+
+
+def test_declare_absence_on_scheduled_session_is_accepted(database_session):
+    section_group = make_section(database_session)
+    member = make_member(database_session, section_group)
+    semester = make_semester(database_session)
+    rehearsal_session = make_rehearsal_session(database_session, semester, status=SessionStatus.SCHEDULED)
+    attendance_record = attendance_service.declare_absence(
+        database_session, member, rehearsal_session, "Away on a school trip, declaring in advance",
+        declared_at=datetime(2026, 8, 10, 9, 0),
+    )
+    assert attendance_record.status == AttendanceStatus.ABSENT
+    assert attendance_record.reason_status == ReasonStatus.PENDING
+
+
+# --- Coverage: exact GPS accuracy and radius boundaries ---
+
+
+def test_checkin_at_exact_accuracy_gate_is_accepted(database_session):
+    member, rehearsal_session = _setup_open_session(database_session)
+    attendance_record = attendance_service.record_checkin(
+        database_session, member, rehearsal_session,
+        latitude=UCC_LAT, longitude=UCC_LNG, horizontal_accuracy_m=100.0,
+        checkin_time=datetime(2026, 8, 14, 19, 10),
+    )
+    assert attendance_record.status == AttendanceStatus.PRESENT
+
+
+def test_checkin_just_inside_radius_boundary_is_accepted(database_session):
+    member, rehearsal_session = _setup_open_session(database_session)
+    just_inside_lat = 1.30800
+    distance_m = haversine_distance_meters(UCC_LAT, UCC_LNG, just_inside_lat, UCC_LNG)
+    assert distance_m < rehearsal_session.radius_m
+    attendance_record = attendance_service.record_checkin(
+        database_session, member, rehearsal_session,
+        latitude=just_inside_lat, longitude=UCC_LNG, horizontal_accuracy_m=20.0,
+        checkin_time=datetime(2026, 8, 14, 19, 10),
+    )
+    assert attendance_record.status == AttendanceStatus.PRESENT
+
+
+# --- Coverage: edit_attendance sets edited_at to the current clock value ---
+
+
+def test_edit_attendance_sets_edited_at(database_session, fixed_now):
+    from tests.conftest import DEFAULT_FIXED_NOW
+    guitar_one = make_section(database_session, name="Guitar 1")
+    section_leader = make_member(database_session, guitar_one, role=MemberRole.SECTION_LEADER)
+    member = make_member(database_session, guitar_one)
+    semester = make_semester(database_session)
+    rehearsal_session = make_rehearsal_session(database_session, semester)
+    attendance_record = make_attendance(database_session, rehearsal_session, member)
+    attendance_service.edit_attendance(
+        database_session, section_leader, attendance_record,
+        AttendanceStatus.PRESENT, ReasonStatus.NONE, None,
+    )
+    assert attendance_record.edited_at == DEFAULT_FIXED_NOW

@@ -31,6 +31,7 @@ def save_registration_name(database_session, member, full_name):
 
 
 def assign_registration_section(database_session, member, section_group_id):
+    previous_section_group_id = member.section_group_id
     member.section_group_id = section_group_id
     member.pending_action = None
     database_session.flush()
@@ -40,7 +41,7 @@ def assign_registration_section(database_session, member, section_group_id):
         action="member.register_section",
         entity="member",
         entity_id=member.id,
-        before_payload={"section_group_id": None},
+        before_payload={"section_group_id": previous_section_group_id},
         after_payload={"section_group_id": section_group_id},
     )
 

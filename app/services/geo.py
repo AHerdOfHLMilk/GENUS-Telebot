@@ -3,7 +3,7 @@ import math
 EARTH_RADIUS_M = 6371000.0
 
 
-def haversine_distance_meters(lat_a, lng_a, lat_b, lng_b):
+def haversine_distance_meters(lat_a: float, lng_a: float, lat_b: float, lng_b: float) -> float:
     lat_a_rad = math.radians(lat_a)
     lat_b_rad = math.radians(lat_b)
     delta_lat_rad = math.radians(lat_b - lat_a)

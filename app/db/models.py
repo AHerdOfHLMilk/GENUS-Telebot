@@ -66,8 +66,8 @@ class Group(Base):
 
 class GroupMember(Base):
     __tablename__ = "group_members"
-    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"), primary_key=True)
-    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), primary_key=True)
+    group_id: Mapped[int] = mapped_column(Integer, ForeignKey("groups.id"), primary_key=True)
+    member_id: Mapped[int] = mapped_column(Integer, ForeignKey("members.id"), primary_key=True)
 
 
 class Member(Base):
