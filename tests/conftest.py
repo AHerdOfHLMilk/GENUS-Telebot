@@ -17,6 +17,7 @@ MODULES_USING_NOW = [
     "app.services.attendance",
     "app.bot.handlers.checkin",
     "app.bot.handlers.absence",
+    "app.scheduler",
 ]
 
 
