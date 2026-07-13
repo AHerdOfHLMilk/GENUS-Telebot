@@ -15,6 +15,8 @@ MODULES_USING_NOW = [
     "app.timeutil",
     "app.services.audit",
     "app.services.attendance",
+    "app.bot.handlers.checkin",
+    "app.bot.handlers.absence",
 ]
 
 
