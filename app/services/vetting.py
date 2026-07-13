@@ -15,6 +15,8 @@ def resolve_approvers(database_session, submitting_member):
 
 
 def can_vet(database_session, actor, attendance_record):
+    if attendance_record.member_id == actor.id:
+        return False
     if actor.role == MemberRole.ADMIN:
         return True
     target_member = database_session.get(Member, attendance_record.member_id)
