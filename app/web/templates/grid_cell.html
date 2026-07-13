@@ -1,0 +1,6 @@
+<td id="cell-{{ attendance_record.id }}" class="{{ cell_css_class(attendance_record) }}"
+    hx-get="/app/grid/cell/{{ attendance_record.id }}/edit"
+    hx-target="#cell-{{ attendance_record.id }}" hx-swap="outerHTML" style="cursor:pointer">
+  {{ attendance_record.status[0] | upper }}
+  {% if attendance_record.reason_status not in ("none",) %}({{ attendance_record.reason_status }}){% endif %}
+</td>
