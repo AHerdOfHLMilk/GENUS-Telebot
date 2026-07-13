@@ -1986,7 +1986,7 @@ git commit -m "Add attendance service: check-in, absence, retro reasons, edits"
 - Consumes: models (Task 2), `members.find_section_leader` + `members.list_admins` (Task 5), `record_audit` (Task 2).
 - Produces:
   - `resolve_approvers(database_session, submitting_member) -> list[Member]` — SECTION_LEADER submitter → all admins; MEMBER or ADMIN submitter → their section leader (single-item list); empty/vacant leader → all admins (fallback).
-  - `can_vet(database_session, actor, attendance_record) -> bool` — actor in `resolve_approvers` for the record's member, OR actor is ADMIN (admins may vet anything).
+  - `can_vet(database_session, actor, attendance_record) -> bool` — actor in resolve_approvers for the record's member, OR actor is ADMIN — but never for the actor's own record (always False if actor's id matches the attendance member's id).
   - `approve_reason(database_session, actor, attendance_record) -> None` — requires `can_vet` (raises `PermissionError`) and `reason_status == PENDING` (raises `ValueError`); sets APPROVED; audits `vetting.approve`.
   - `reject_reason(database_session, actor, attendance_record) -> None` — same checks; sets REJECTED; audits.
   - `list_pending_for_approver(database_session, approver) -> list[Attendance]` — PENDING rows the approver may vet: ADMIN → all pending; SECTION_LEADER → pending rows of members in their section (excluding their own rows).
@@ -2102,6 +2102,8 @@ def resolve_approvers(database_session, submitting_member):
 
 
 def can_vet(database_session, actor, attendance_record):
+    if attendance_record.member_id == actor.id:
+        return False
     if actor.role == MemberRole.ADMIN:
         return True
     target_member = database_session.get(Member, attendance_record.member_id)
