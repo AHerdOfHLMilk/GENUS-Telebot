@@ -14,6 +14,7 @@ DEFAULT_FIXED_NOW = datetime(2026, 8, 14, 19, 0)
 MODULES_USING_NOW = [
     "app.timeutil",
     "app.services.audit",
+    "app.services.attendance",
 ]
 
 

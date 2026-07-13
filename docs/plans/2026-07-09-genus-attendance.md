@@ -1663,7 +1663,7 @@ git commit -m "Add semester and session service with close sweep"
 - Produces:
   - `class CheckinRejection(Exception)` with attribute `user_message: str`.
   - `record_checkin(database_session, member, rehearsal_session, latitude, longitude, horizontal_accuracy_m, checkin_time) -> Attendance` — validation order: session OPEN (else reject "This session is not open for check-in."); accuracy `<= GPS_ACCURACY_GATE_M` (else reject "Your GPS accuracy is too low (±{accuracy} m). Move to open sky and try again."); distance `<= radius_m` (else reject "You appear to be {distance} m from {venue_name} — check-in requires being at the venue."); duplicate row for (session, member) (reject "You already have an attendance record for this session."). On success: PRESENT if `checkin_time <= start + grace_minutes`, else LATE with `reason_status=UNEXCUSED`; stores coords/accuracy/time, `source=SELF`.
-  - `declare_absence(database_session, member, rehearsal_session, reason_text, declared_at) -> Attendance` — creates or updates the member's row to ABSENT/`reason_status=PENDING` with reason; allowed while session SCHEDULED/OPEN, or CLOSED within `RETRO_REASON_WINDOW_HOURS` of end (else raises `CheckinRejection` "The 24h window to submit a reason for this session has passed — contact your section leader."); overwrites UNEXCUSED auto-absences (source stays AUTO for the auto row it upgrades — set `source=SELF` on upgrade); rejects if row exists with status PRESENT.
+  - `declare_absence(database_session, member, rehearsal_session, reason_text, declared_at) -> Attendance` — creates or updates the member's row to ABSENT/`reason_status=PENDING` with reason; allowed while session SCHEDULED/OPEN, or CLOSED within `RETRO_REASON_WINDOW_HOURS` of end (else raises `CheckinRejection` "The 24h window to submit a reason for this session has passed — contact your section leader."); overwrites UNEXCUSED auto-absences (source stays AUTO for the auto row it upgrades — set `source=SELF` on upgrade); rejects PRESENT and LATE rows; late members use submit_late_reason.
   - `submit_late_reason(database_session, member, rehearsal_session, reason_text, submitted_at) -> Attendance` — same window rule; only valid on a LATE row belonging to the member; sets reason + `reason_status=PENDING`.
   - `edit_attendance(database_session, actor, attendance_record, new_status, new_reason_status, new_reason) -> None` — permission: actor is ADMIN, or actor is SECTION_LEADER and the target member's `section_group_id` equals the actor's; raises `PermissionError` otherwise. Sets `edited_by`, `edited_at`, `source=MANUAL_EDIT`, audits `attendance.edit` with before/after payloads.
 
@@ -1899,6 +1899,10 @@ def declare_absence(database_session, member, rehearsal_session, reason_text, de
     if existing_row is not None:
         if existing_row.status == AttendanceStatus.PRESENT:
             raise CheckinRejection("You are already marked present for this session.")
+        if existing_row.status == AttendanceStatus.LATE:
+            raise CheckinRejection(
+                "You're already marked late for this session — reply with your late reason instead."
+            )
         existing_row.status = AttendanceStatus.ABSENT
         existing_row.reason = reason_text
         existing_row.reason_status = ReasonStatus.PENDING
@@ -1934,6 +1938,7 @@ def edit_attendance(database_session, actor, attendance_record, new_status, new_
     actor_is_admin = actor.role == MemberRole.ADMIN
     actor_leads_target_section = (
         actor.role == MemberRole.SECTION_LEADER
+        and actor.section_group_id is not None
         and actor.section_group_id == target_member.section_group_id
     )
     if not actor_is_admin and not actor_leads_target_section:
