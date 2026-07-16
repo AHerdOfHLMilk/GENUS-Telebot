@@ -1,0 +1,13 @@
+<form hx-post="/app/admin/groups/{{ group.id }}/remove"
+      hx-target="#group-panel-{{ group.id }}"
+      hx-swap="innerHTML">
+  {% for current_member_row in current_members %}
+    <label style="display:inline-block;margin-right:0.8rem">
+      <input type="checkbox" name="member_ids" value="{{ current_member_row.id }}">
+      {{ current_member_row.full_name }}
+    </label>
+  {% else %}
+    <p><em>No members to remove.</em></p>
+  {% endfor %}
+  <div><button type="submit">Remove selected</button></div>
+</form>

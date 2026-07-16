@@ -1,0 +1,20 @@
+<ul>
+  {% for member in current_members %}
+    <li>{{ member.full_name }}</li>
+  {% else %}
+    <li><em>No members yet.</em></li>
+  {% endfor %}
+</ul>
+{% if group.kind == "custom" %}
+<button type="button"
+        hx-get="/app/admin/groups/{{ group.id }}/add-form"
+        hx-target="#group-controls-{{ group.id }}"
+        hx-swap="innerHTML">Add member</button>
+<button type="button"
+        hx-get="/app/admin/groups/{{ group.id }}/remove-form"
+        hx-target="#group-controls-{{ group.id }}"
+        hx-swap="innerHTML">Remove member</button>
+<div id="group-controls-{{ group.id }}"></div>
+{% else %}
+<p><em>Section membership is managed via the Members tab.</em></p>
+{% endif %}

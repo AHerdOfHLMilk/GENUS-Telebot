@@ -28,11 +28,20 @@ def admin_members_page(
     pending_members = database_session.query(Member).filter_by(status=MemberStatus.PENDING).order_by(Member.full_name).all()
     active_members = database_session.query(Member).filter_by(status=MemberStatus.ACTIVE).order_by(Member.full_name).all()
     section_groups = members_service.list_sections(database_session)
+    section_name_by_group_id = {section_group.id: section_group.name for section_group in section_groups}
+    pending_applicants = []
+    for pending_member in pending_members:
+        if pending_member.section_group_id is None:
+            section_name = "(none)"
+        else:
+            section_name = section_name_by_group_id.get(pending_member.section_group_id, "(none)")
+        pending_applicants.append({"member": pending_member, "section_name": section_name})
     return request.app.state.templates.TemplateResponse(
         request, "admin_members.html",
         {
             "current_member": current_member,
             "pending_members": pending_members,
+            "pending_applicants": pending_applicants,
             "active_members": active_members,
             "section_groups": section_groups,
         },
@@ -50,6 +59,20 @@ def admin_approve_member(
     if target_member is None:
         raise HTTPException(status_code=404)
     members_service.approve_member(database_session, current_member, target_member)
+    return RedirectResponse("/app/admin/members", status_code=303)
+
+
+@admin_router.post("/app/admin/members/{member_id}/reject")
+def admin_reject_member(
+    member_id: int,
+    database_session=Depends(get_database_session),
+    current_member=Depends(get_current_member),
+):
+    require_admin(current_member)
+    target_member = database_session.get(Member, member_id)
+    if target_member is None:
+        raise HTTPException(status_code=404)
+    members_service.remove_member(database_session, current_member, target_member)
     return RedirectResponse("/app/admin/members", status_code=303)
 
 
@@ -98,18 +121,11 @@ def admin_groups_page(
 ):
     require_admin(current_member)
     all_groups = database_session.query(Group).filter_by(active=True).order_by(Group.kind, Group.name).all()
-    active_members = database_session.query(Member).filter_by(status=MemberStatus.ACTIVE).order_by(Member.full_name).all()
-    membership_by_group_id = {}
-    for group in all_groups:
-        membership_rows = database_session.query(GroupMember).filter_by(group_id=group.id).all()
-        membership_by_group_id[group.id] = {row.member_id for row in membership_rows}
     return request.app.state.templates.TemplateResponse(
         request, "admin_groups.html",
         {
             "current_member": current_member,
             "all_groups": all_groups,
-            "active_members": active_members,
-            "membership_by_group_id": membership_by_group_id,
         },
     )
 
@@ -141,6 +157,150 @@ def admin_set_group_membership(
         raise HTTPException(status_code=404)
     members_service.set_group_membership(database_session, current_member, target_group, member_ids)
     return RedirectResponse("/app/admin/groups", status_code=303)
+
+
+def _group_current_members(database_session, group):
+    if group.kind == GroupKind.CUSTOM:
+        membership_rows = database_session.query(GroupMember).filter_by(group_id=group.id).all()
+        current_member_ids = [row.member_id for row in membership_rows]
+        if not current_member_ids:
+            return []
+        return (
+            database_session.query(Member)
+            .filter(Member.id.in_(current_member_ids))
+            .order_by(Member.full_name)
+            .all()
+        )
+    return (
+        database_session.query(Member)
+        .filter_by(section_group_id=group.id)
+        .order_by(Member.full_name)
+        .all()
+    )
+
+
+def _require_custom_group(database_session, group_id):
+    target_group = database_session.get(Group, group_id)
+    if target_group is None:
+        raise HTTPException(status_code=404)
+    if target_group.kind != GroupKind.CUSTOM:
+        raise HTTPException(status_code=400, detail="not a custom group")
+    return target_group
+
+
+@admin_router.get("/app/admin/groups/{group_id}/panel")
+def admin_group_panel(
+    group_id: int,
+    request: Request,
+    database_session=Depends(get_database_session),
+    current_member=Depends(get_current_member),
+):
+    require_admin(current_member)
+    target_group = database_session.get(Group, group_id)
+    if target_group is None:
+        raise HTTPException(status_code=404)
+    current_members = _group_current_members(database_session, target_group)
+    return request.app.state.templates.TemplateResponse(
+        request, "group_panel.html",
+        {
+            "current_member": current_member,
+            "group": target_group,
+            "current_members": current_members,
+        },
+    )
+
+
+@admin_router.get("/app/admin/groups/{group_id}/add-form")
+def admin_group_add_form(
+    group_id: int,
+    request: Request,
+    database_session=Depends(get_database_session),
+    current_member=Depends(get_current_member),
+):
+    require_admin(current_member)
+    target_group = _require_custom_group(database_session, group_id)
+    current_member_ids = {row.member_id for row in database_session.query(GroupMember).filter_by(group_id=target_group.id).all()}
+    addable_members = [
+        active_member
+        for active_member in database_session.query(Member).filter_by(status=MemberStatus.ACTIVE).order_by(Member.full_name).all()
+        if active_member.id not in current_member_ids
+    ]
+    return request.app.state.templates.TemplateResponse(
+        request, "group_add_form.html",
+        {
+            "current_member": current_member,
+            "group": target_group,
+            "addable_members": addable_members,
+        },
+    )
+
+
+@admin_router.post("/app/admin/groups/{group_id}/add")
+def admin_group_add_members(
+    group_id: int,
+    request: Request,
+    member_ids: list[int] = Form([]),
+    database_session=Depends(get_database_session),
+    current_member=Depends(get_current_member),
+):
+    require_admin(current_member)
+    target_group = _require_custom_group(database_session, group_id)
+    current_member_ids = {row.member_id for row in database_session.query(GroupMember).filter_by(group_id=target_group.id).all()}
+    new_member_ids = current_member_ids | set(member_ids)
+    members_service.set_group_membership(database_session, current_member, target_group, list(new_member_ids))
+    current_members = _group_current_members(database_session, target_group)
+    return request.app.state.templates.TemplateResponse(
+        request, "group_panel.html",
+        {
+            "current_member": current_member,
+            "group": target_group,
+            "current_members": current_members,
+        },
+    )
+
+
+@admin_router.get("/app/admin/groups/{group_id}/remove-form")
+def admin_group_remove_form(
+    group_id: int,
+    request: Request,
+    database_session=Depends(get_database_session),
+    current_member=Depends(get_current_member),
+):
+    require_admin(current_member)
+    target_group = _require_custom_group(database_session, group_id)
+    current_members = _group_current_members(database_session, target_group)
+    return request.app.state.templates.TemplateResponse(
+        request, "group_remove_form.html",
+        {
+            "current_member": current_member,
+            "group": target_group,
+            "current_members": current_members,
+        },
+    )
+
+
+@admin_router.post("/app/admin/groups/{group_id}/remove")
+def admin_group_remove_members(
+    group_id: int,
+    request: Request,
+    member_ids: list[int] = Form([]),
+    database_session=Depends(get_database_session),
+    current_member=Depends(get_current_member),
+):
+    require_admin(current_member)
+    target_group = _require_custom_group(database_session, group_id)
+    current_member_ids = {row.member_id for row in database_session.query(GroupMember).filter_by(group_id=target_group.id).all()}
+    new_member_ids = current_member_ids - set(member_ids)
+    members_service.set_group_membership(database_session, current_member, target_group, list(new_member_ids))
+    current_members = _group_current_members(database_session, target_group)
+    return request.app.state.templates.TemplateResponse(
+        request, "group_panel.html",
+        {
+            "current_member": current_member,
+            "group": target_group,
+            "current_members": current_members,
+        },
+    )
 
 
 @admin_router.get("/app/admin/sessions")

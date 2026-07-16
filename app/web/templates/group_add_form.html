@@ -1,0 +1,13 @@
+<form hx-post="/app/admin/groups/{{ group.id }}/add"
+      hx-target="#group-panel-{{ group.id }}"
+      hx-swap="innerHTML">
+  {% for addable_member in addable_members %}
+    <label style="display:inline-block;margin-right:0.8rem">
+      <input type="checkbox" name="member_ids" value="{{ addable_member.id }}">
+      {{ addable_member.full_name }}
+    </label>
+  {% else %}
+    <p><em>No active members available to add.</em></p>
+  {% endfor %}
+  <div><button type="submit">Add selected</button></div>
+</form>
