@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Section stats{% if active_semester %} — {{ active_semester.name }}{% endif %}</h2>
+<script src="/static/chart.umd.js"></script>
+{% for block in section_blocks %}
+<h3>{{ block.section_group.name }}</h3>
+<table>
+  <tr><th>Member</th><th>Present</th><th>Late</th><th>Absent (exc)</th><th>Absent (unexc)</th><th>Rate</th></tr>
+  {% for member, member_statistics in block.stats_rows %}
+  <tr>
+    <td>{{ member.full_name }}</td>
+    <td>{{ member_statistics.num_present }}</td>
+    <td>{{ member_statistics.num_late }}</td>
+    <td>{{ member_statistics.num_absent_excused }}</td>
+    <td>{{ member_statistics.num_absent_unexcused }}</td>
+    <td>{{ "%.0f" | format(member_statistics.attendance_rate * 100) }}%</td>
+  </tr>
+  {% endfor %}
+</table>
+<canvas id="chart-{{ block.section_group.id }}" height="120"></canvas>
+<script>
+  new Chart(document.getElementById("chart-{{ block.section_group.id }}"), {
+    type: "bar",
+    data: {
+      labels: {{ block.chart_labels_json | safe }},
+      datasets: [{label: "Attendance %", data: {{ block.chart_values_json | safe }}}]
+    },
+    options: {scales: {y: {min: 0, max: 100}}}
+  });
+</script>
+{% endfor %}
+{% endblock %}

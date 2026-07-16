@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Pending approval</h2>
+{% for pending_member in pending_members %}
+<form method="post" action="/app/admin/members/{{ pending_member.id }}/approve" style="margin-bottom:0.4rem">
+  {{ pending_member.full_name }} — <button type="submit">Approve</button>
+</form>
+{% else %}<p>None pending.</p>{% endfor %}
+<h2>Active members</h2>
+<table>
+  <tr><th>Name</th><th>Role</th><th>Section</th></tr>
+  {% for active_member in active_members %}
+  <tr>
+    <td>{{ active_member.full_name }}</td>
+    <td>
+      <form method="post" action="/app/admin/members/{{ active_member.id }}/role">
+        <select name="role" onchange="this.form.submit()">
+          {% for role_option in ["member", "section_leader", "admin"] %}
+            <option value="{{ role_option }}" {% if active_member.role == role_option %}selected{% endif %}>{{ role_option }}</option>
+          {% endfor %}
+        </select>
+      </form>
+    </td>
+    <td>
+      <form method="post" action="/app/admin/members/{{ active_member.id }}/section">
+        <select name="section_group_id" onchange="this.form.submit()">
+          {% for section_group in section_groups %}
+            <option value="{{ section_group.id }}" {% if active_member.section_group_id == section_group.id %}selected{% endif %}>{{ section_group.name }}</option>
+          {% endfor %}
+        </select>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}

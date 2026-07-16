@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Create group</h2>
+<form method="post" action="/app/admin/groups">
+  <input type="text" name="name" placeholder="Group name" required>
+  <select name="kind">
+    <option value="custom">custom</option>
+    <option value="section">section</option>
+  </select>
+  <button type="submit">Create</button>
+</form>
+<h2>Groups</h2>
+{% for group in all_groups %}
+<h3>{{ group.name }} ({{ group.kind }})</h3>
+{% if group.kind == "custom" %}
+<form method="post" action="/app/admin/groups/{{ group.id }}/membership">
+  {% for active_member in active_members %}
+    <label style="display:inline-block;margin-right:0.8rem">
+      <input type="checkbox" name="member_ids" value="{{ active_member.id }}"
+        {% if active_member.id in membership_by_group_id[group.id] %}checked{% endif %}>
+      {{ active_member.full_name }}
+    </label>
+  {% endfor %}
+  <div><button type="submit">Save membership</button></div>
+</form>
+{% endif %}
+{% endfor %}
+{% endblock %}
