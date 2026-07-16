@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Create session</h2>
+{% if active_semester %}
+<form method="post" action="/app/admin/sessions">
+  <input type="text" name="title" placeholder="Title" required>
+  <input type="date" name="session_date" required>
+  <input type="time" name="start_time" required>
+  <input type="time" name="end_time" required>
+  <select name="group_id">
+    <option value="">Whole ensemble</option>
+    {% for group in all_groups %}<option value="{{ group.id }}">{{ group.name }}</option>{% endfor %}
+  </select>
+  <input type="text" name="venue_name" placeholder="Venue" required>
+  <input type="text" name="venue_lat" placeholder="Latitude" required>
+  <input type="text" name="venue_lng" placeholder="Longitude" required>
+  <input type="number" name="radius_m" value="{{ default_radius_m }}">
+  <input type="number" name="grace_minutes" value="{{ default_grace_minutes }}">
+  <button type="submit">Create</button>
+</form>
+{% else %}
+<p>No active semester — create one under Semester first.</p>
+{% endif %}
+<h2>Sessions this semester</h2>
+<table>
+  <tr><th>Date</th><th>Title</th><th>Status</th></tr>
+  {% for rehearsal_session in session_list %}
+  <tr><td>{{ rehearsal_session.session_date }}</td><td>{{ rehearsal_session.title }}</td><td>{{ rehearsal_session.status }}</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

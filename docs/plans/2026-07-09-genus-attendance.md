@@ -4714,11 +4714,11 @@ git commit -m "Add vetting queue and attendance grid dashboard pages"
 **Interfaces:**
 - Consumes: stats/export services (Task 9), members service (Task 5), sessions service (Task 6), deps (Task 14), config defaults (Task 1).
 - Produces routes:
-  - `GET /app/stats` — leader: own section table (name, P, L, A excused, A unexcused, rate) + Chart.js bar chart of rates; admin: same for all sections stacked. Chart data passed as JSON via `<script>` tag.
-  - `GET /app/admin/members` — admin; lists pending members with Approve button (htmx POST `/app/admin/members/{member_id}/approve`), active members with role `<select>` (POST `/app/admin/members/{member_id}/role`) and section `<select>` (POST `/app/admin/members/{member_id}/section`).
-  - `GET /app/admin/groups` + `POST /app/admin/groups` (form: `name`, `kind`) + `POST /app/admin/groups/{group_id}/membership` (multi-checkbox `member_ids`).
+  - `GET /app/stats` — leader: own section table (name, P, L, A excused, A unexcused, rate) + Chart.js bar chart of rates; admin: same for all sections stacked. Chart data (`chart_labels`/`chart_values` lists) is rendered into the `<script>` tag with Jinja's `tojson` filter (escapes `<`, `>`, `&` so a hostile `full_name` like `</script><script>...` cannot break out of the script context — do NOT pre-serialize with `json.dumps` in the route and mark `| safe` in the template, that reintroduces stored XSS). A section leader with no `section_group_id` (or a dangling one) gets an empty `section_blocks` list instead of a 500.
+  - `GET /app/admin/members` — admin; lists pending members with Approve button (htmx POST `/app/admin/members/{member_id}/approve`), active members with role `<select>` (POST `/app/admin/members/{member_id}/role`) and section `<select>` (POST `/app/admin/members/{member_id}/section`). `role` is checked against `ALLOWED_MEMBER_ROLES = {MEMBER, SECTION_LEADER, ADMIN}` — unknown values are rejected with 400 before reaching the service. `section_group_id` must resolve to an existing `Group` whose `kind == GroupKind.SECTION` — a missing group is a 404, a non-section (e.g. custom) group is a 400.
+  - `GET /app/admin/groups` + `POST /app/admin/groups` (form: `name`, `kind`) + `POST /app/admin/groups/{group_id}/membership` (multi-checkbox `member_ids`). `kind` is checked against `ALLOWED_GROUP_KINDS = {SECTION, CUSTOM}` — unknown values are rejected with 400 before the group is created.
   - `GET /app/admin/sessions` + `POST /app/admin/sessions` (form: `title`, `session_date`, `start_time`, `end_time`, `group_id` (empty = whole ensemble), `venue_name`, `venue_lat`, `venue_lng`, `radius_m` default `DEFAULT_CHECKIN_RADIUS_M`, `grace_minutes` default `DEFAULT_GRACE_MINUTES`) — requires an active semester, else error text.
-  - `GET /app/admin/semester` + `POST /app/admin/semester` (create: `name`, `start_date`, `end_date`) + `POST /app/admin/semester/{semester_id}/close` (marks CLOSED after closing any OPEN sessions via `close_session`, then redirects to export) + `GET /app/admin/semester/{semester_id}/export.csv` (streams `semester_csv_bytes` as `text/csv` attachment).
+  - `GET /app/admin/semester` + `POST /app/admin/semester` (create: `name`, `start_date`, `end_date`) + `POST /app/admin/semester/{semester_id}/close` (400 if the semester is not currently `ACTIVE` — guards against double-close; otherwise closes any OPEN sessions via `close_session`, marks the semester CLOSED, records an audit entry whose `before_payload` captures the real prior status rather than a hardcoded string, then redirects to export) + `GET /app/admin/semester/{semester_id}/export.csv` (streams `semester_csv_bytes` as `text/csv` attachment).
   - `GET /app/admin/audit` — newest-first table of the last 200 `AuditLog` rows (timestamp, actor name, action, entity, entity id, before/after JSON).
   - All admin routes call `require_admin(current_member)`.
 
@@ -5421,6 +5421,49 @@ Run: `python -m pytest tests/test_web_admin.py tests/test_web_stats.py -v` → 4
 ```bash
 git add app/web/ app/main.py tests/
 git commit -m "Add stats page and admin dashboard pages with CSV export"
+```
+
+- [ ] **Step 5: Fix review findings (chart XSS, unvalidated admin form values, semester-close hardening)**
+
+A review of Task 17 found a confirmed stored-XSS in the stats chart payload plus several
+unvalidated admin form values. Fixes, TDD'd with failing tests first:
+
+- `app/web/routes/stats_page.py`: dropped the `json.dumps`-based `chart_labels_json`/
+  `chart_values_json` fields (and the now-unused `json` import); the block dict now carries
+  plain `chart_labels`/`chart_values` lists. `app/web/templates/stats.html` renders them with
+  Jinja's `| tojson` filter instead of `| safe`, so `<`, `>`, `&` in a member's `full_name` are
+  escaped and cannot break out of the `<script>` tag. Also guarded the leader branch: a leader
+  with `section_group_id is None` (or pointing at a deleted group) now gets an empty
+  `section_blocks` list instead of a `None`-lookup crash.
+- `app/web/routes/admin.py`:
+  - `admin_set_role` rejects any `role` not in the new module-level `ALLOWED_MEMBER_ROLES`
+    (`MEMBER`, `SECTION_LEADER`, `ADMIN`) with `400` before calling `members_service.set_member_role`.
+  - `admin_set_section` now loads the target `Group` and 404s if missing, 400s if
+    `group.kind != GroupKind.SECTION` (previously any group id, including a `CUSTOM` committee
+    group, was silently accepted).
+  - `admin_create_group` rejects any `kind` not in `ALLOWED_GROUP_KINDS` (`SECTION`, `CUSTOM`)
+    with `400`.
+  - `admin_close_semester` now 400s if the target semester's `status != SemesterStatus.ACTIVE`
+    (idempotency guard — a semester can no longer be "closed" twice), and the audit entry's
+    `before_payload` captures the real prior status captured before mutation instead of a
+    hardcoded `{"status": "active"}`.
+- Tests (`tests/test_web_stats.py`, `tests/test_web_admin.py`): added
+  `test_stats_chart_payload_escapes_hostile_member_name` (proves the raw XSS payload string is
+  absent from the rendered page), `test_stats_page_handles_sectionless_leader`,
+  `test_admin_set_role_rejects_unknown_role`, `test_admin_set_section_rejects_custom_group`,
+  `test_admin_create_group_rejects_unknown_kind`,
+  `test_admin_close_semester_rejects_already_closed_semester`, and
+  `test_admin_audit_page_shows_recorded_action`. Strengthened
+  `test_admin_creates_session_and_closes_semester_with_csv` to force the created session `OPEN`
+  before closing the semester so `close_session`'s auto-absent sweep path actually runs, then
+  asserts the session lands `CLOSED` and an auto-absent `Attendance` row exists for a member with
+  no record.
+
+Run: `python -m pytest tests/test_web_stats.py tests/test_web_admin.py -v` → 11 passed; full suite
+(`python -m pytest`) → 142 passed (1 known `StarletteDeprecationWarning`).
+```bash
+git add app/web/ tests/ docs/plans/
+git commit -m "Fix chart XSS, validate admin form values, harden semester close"
 ```
 
 ---
