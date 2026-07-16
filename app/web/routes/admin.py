@@ -5,7 +5,9 @@ from fastapi.responses import RedirectResponse, Response
 
 from app.config import DEFAULT_CHECKIN_RADIUS_M, DEFAULT_GRACE_MINUTES
 from app.db.models import Group, GroupKind, GroupMember, Member, MemberRole, MemberStatus, Semester, SessionStatus
+from app.db.models import SavedPlace
 from app.services import members as members_service
+from app.services import places as places_service
 from app.services import sessions as sessions_service
 from app.services.export import semester_csv_bytes
 from app.web.deps import get_current_member, get_database_session, require_admin
@@ -160,6 +162,7 @@ def admin_sessions_page(
             .all()
         )
     all_groups = database_session.query(Group).filter_by(active=True).order_by(Group.kind, Group.name).all()
+    saved_places = places_service.list_saved_places(database_session)
     return request.app.state.templates.TemplateResponse(
         request, "admin_sessions.html",
         {
@@ -169,6 +172,7 @@ def admin_sessions_page(
             "all_groups": all_groups,
             "default_radius_m": DEFAULT_CHECKIN_RADIUS_M,
             "default_grace_minutes": DEFAULT_GRACE_MINUTES,
+            "saved_places": saved_places,
         },
     )
 
@@ -330,3 +334,47 @@ def admin_audit_page(
             "actor_names_by_id": actor_names_by_id,
         },
     )
+
+
+@admin_router.get("/app/admin/places")
+def admin_places_page(
+    request: Request,
+    database_session=Depends(get_database_session),
+    current_member=Depends(get_current_member),
+):
+    require_admin(current_member)
+    saved_places = places_service.list_saved_places(database_session)
+    return request.app.state.templates.TemplateResponse(
+        request, "admin_places.html",
+        {
+            "current_member": current_member,
+            "saved_places": saved_places,
+        },
+    )
+
+
+@admin_router.post("/app/admin/places")
+def admin_create_place(
+    name: str = Form(...),
+    latitude: float = Form(...),
+    longitude: float = Form(...),
+    database_session=Depends(get_database_session),
+    current_member=Depends(get_current_member),
+):
+    require_admin(current_member)
+    places_service.create_saved_place(database_session, current_member, name=name, latitude=latitude, longitude=longitude)
+    return RedirectResponse("/app/admin/places", status_code=303)
+
+
+@admin_router.post("/app/admin/places/{place_id}/delete")
+def admin_delete_place(
+    place_id: int,
+    database_session=Depends(get_database_session),
+    current_member=Depends(get_current_member),
+):
+    require_admin(current_member)
+    target_place = database_session.get(SavedPlace, place_id)
+    if target_place is None:
+        raise HTTPException(status_code=404)
+    places_service.delete_saved_place(database_session, current_member, target_place)
+    return RedirectResponse("/app/admin/places", status_code=303)

@@ -11,13 +11,30 @@
     <option value="">Whole ensemble</option>
     {% for group in all_groups %}<option value="{{ group.id }}">{{ group.name }}</option>{% endfor %}
   </select>
-  <input type="text" name="venue_name" placeholder="Venue" required>
-  <input type="text" name="venue_lat" placeholder="Latitude" required>
-  <input type="text" name="venue_lng" placeholder="Longitude" required>
+  <select id="saved_place_select" onchange="applySavedPlace(this)">
+    <option value="">— choose a saved place —</option>
+    {% for saved_place in saved_places %}
+    <option value="{{ saved_place.id }}" data-name="{{ saved_place.name }}" data-lat="{{ saved_place.latitude }}" data-lng="{{ saved_place.longitude }}">{{ saved_place.name }}</option>
+    {% endfor %}
+  </select>
+  <input type="text" name="venue_name" id="venue_name" placeholder="Venue" required>
+  <input type="text" name="venue_lat" id="venue_lat" placeholder="Latitude" required>
+  <input type="text" name="venue_lng" id="venue_lng" placeholder="Longitude" required>
   <input type="number" name="radius_m" value="{{ default_radius_m }}">
   <input type="number" name="grace_minutes" value="{{ default_grace_minutes }}">
   <button type="submit">Create</button>
 </form>
+<script>
+  function applySavedPlace(selectElement) {
+    var selectedOption = selectElement.options[selectElement.selectedIndex];
+    if (selectedOption.value === "") {
+      return;
+    }
+    document.getElementById("venue_name").value = selectedOption.getAttribute("data-name");
+    document.getElementById("venue_lat").value = selectedOption.getAttribute("data-lat");
+    document.getElementById("venue_lng").value = selectedOption.getAttribute("data-lng");
+  }
+</script>
 {% else %}
 <p>No active semester — create one under Semester first.</p>
 {% endif %}
