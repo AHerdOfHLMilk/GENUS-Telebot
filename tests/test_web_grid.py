@@ -67,6 +67,33 @@ def test_leader_cannot_open_other_sections_edit_form():
     assert "private medical reason" not in form_response.text
 
 
+def test_cell_update_present_clears_reason_fields():
+    application, session_factory = _build_web_app()
+    setup_session = session_factory()
+    section_group = make_section(setup_session)
+    section_leader = make_member(setup_session, section_group, role=MemberRole.SECTION_LEADER)
+    member = make_member(setup_session, section_group)
+    semester = make_semester(setup_session)
+    rehearsal_session = make_rehearsal_session(setup_session, semester, status=SessionStatus.CLOSED)
+    attendance_record = make_attendance(
+        setup_session, rehearsal_session, member,
+        status=AttendanceStatus.ABSENT, reason_status=ReasonStatus.UNEXCUSED, reason="old reason",
+    )
+    setup_session.commit()
+    with TestClient(application) as test_client:
+        _login_as(test_client, section_leader)
+        update_response = test_client.post(
+            f"/app/grid/cell/{attendance_record.id}",
+            data={"status": "present", "reason_status": "approved", "reason": "late note"},
+        )
+    assert update_response.status_code == 200
+    check_session = session_factory()
+    reloaded_record = check_session.get(Attendance, attendance_record.id)
+    assert reloaded_record.status == AttendanceStatus.PRESENT
+    assert reloaded_record.reason_status == ReasonStatus.NONE
+    assert reloaded_record.reason is None
+
+
 def test_cell_update_rejects_unknown_status():
     application, session_factory = _build_web_app()
     setup_session = session_factory()

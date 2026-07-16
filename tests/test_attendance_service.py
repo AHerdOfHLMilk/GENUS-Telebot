@@ -350,6 +350,28 @@ def test_checkin_just_inside_radius_boundary_is_accepted(database_session):
     assert attendance_record.status == AttendanceStatus.PRESENT
 
 
+# --- Task A / Change 2: edit_attendance normalizes Present to clear reason fields ---
+
+
+def test_edit_attendance_present_clears_reason_fields(database_session, fixed_now):
+    guitar_one = make_section(database_session, name="Guitar 1")
+    section_leader = make_member(database_session, guitar_one, role=MemberRole.SECTION_LEADER)
+    member = make_member(database_session, guitar_one)
+    semester = make_semester(database_session)
+    rehearsal_session = make_rehearsal_session(database_session, semester)
+    attendance_record = make_attendance(
+        database_session, rehearsal_session, member,
+        status=AttendanceStatus.ABSENT, reason_status=ReasonStatus.UNEXCUSED, reason="old reason",
+    )
+    attendance_service.edit_attendance(
+        database_session, section_leader, attendance_record,
+        AttendanceStatus.PRESENT, ReasonStatus.APPROVED, "some reason",
+    )
+    assert attendance_record.status == AttendanceStatus.PRESENT
+    assert attendance_record.reason_status == ReasonStatus.NONE
+    assert attendance_record.reason is None
+
+
 # --- Coverage: edit_attendance sets edited_at to the current clock value ---
 
 

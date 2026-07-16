@@ -3,6 +3,7 @@
 <h2>Hi, {{ current_member.full_name }}</h2>
 {% if active_semester and member_statistics %}
   <h3>{{ active_semester.name }}</h3>
+  <p>This semester so far ({{ member_statistics.num_expected }} completed rehearsal(s))</p>
   <ul>
     <li>Present: {{ member_statistics.num_present }}</li>
     <li>Late: {{ member_statistics.num_late }}</li>
@@ -10,6 +11,7 @@
     <li>Absent (unexcused/rejected): {{ member_statistics.num_absent_unexcused }}</li>
     <li>Attendance rate: {{ "%.0f" | format(member_statistics.attendance_rate * 100) }}%</li>
   </ul>
+  <p>{{ most_recent_status_text }}</p>
 {% else %}
   <p>No active semester.</p>
 {% endif %}

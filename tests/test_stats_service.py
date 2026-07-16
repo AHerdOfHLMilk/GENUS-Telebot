@@ -1,3 +1,5 @@
+from datetime import date
+
 from app.db.models import AttendanceStatus, MemberStatus, ReasonStatus, SessionStatus
 from app.services import stats as stats_service
 from tests.factories import make_attendance, make_member, make_rehearsal_session, make_section, make_semester
@@ -61,3 +63,61 @@ def test_grid_data_filters_by_section_group_and_includes_open_session(database_s
     assert open_session in session_list
     member_ids_in_rows = [member.id for member, attendance_by_session_id in member_rows]
     assert member_ids_in_rows == [in_section_member.id]
+
+
+# --- Task A / Change 3: most_recent_closed_session_record ---
+
+
+def test_most_recent_closed_session_record_with_no_closed_sessions_returns_none(database_session):
+    section_group = make_section(database_session)
+    member = make_member(database_session, section_group)
+    semester = make_semester(database_session)
+    result = stats_service.most_recent_closed_session_record(database_session, member, semester)
+    assert result is None
+
+
+def test_most_recent_closed_session_record_returns_most_recent_session_and_record(database_session):
+    section_group = make_section(database_session)
+    member = make_member(database_session, section_group)
+    semester = make_semester(database_session)
+    earlier_session = make_rehearsal_session(
+        database_session, semester, status=SessionStatus.CLOSED,
+        session_date=date(2026, 8, 7),
+    )
+    later_session = make_rehearsal_session(
+        database_session, semester, status=SessionStatus.CLOSED,
+        session_date=date(2026, 8, 14),
+    )
+    make_attendance(database_session, earlier_session, member, status=AttendanceStatus.PRESENT, reason_status=ReasonStatus.NONE)
+    later_attendance_record = make_attendance(
+        database_session, later_session, member, status=AttendanceStatus.LATE, reason_status=ReasonStatus.UNEXCUSED,
+    )
+    result = stats_service.most_recent_closed_session_record(database_session, member, semester)
+    assert result is not None
+    rehearsal_session, attendance_record = result
+    assert rehearsal_session.id == later_session.id
+    assert attendance_record.id == later_attendance_record.id
+
+
+def test_most_recent_closed_session_record_skips_sessions_member_not_expected_at(database_session):
+    guitar_one = make_section(database_session, name="Guitar 1")
+    guitar_two = make_section(database_session, name="Guitar 2")
+    member = make_member(database_session, guitar_one)
+    semester = make_semester(database_session)
+    other_section_session = make_rehearsal_session(
+        database_session, semester, group=guitar_two, status=SessionStatus.CLOSED,
+        session_date=date(2026, 8, 14),
+    )
+    expected_session = make_rehearsal_session(
+        database_session, semester, group=guitar_one, status=SessionStatus.CLOSED,
+        session_date=date(2026, 8, 7),
+    )
+    expected_attendance_record = make_attendance(
+        database_session, expected_session, member, status=AttendanceStatus.PRESENT, reason_status=ReasonStatus.NONE,
+    )
+    result = stats_service.most_recent_closed_session_record(database_session, member, semester)
+    assert result is not None
+    rehearsal_session, attendance_record = result
+    assert rehearsal_session.id == expected_session.id
+    assert attendance_record.id == expected_attendance_record.id
+    assert other_section_session.id != rehearsal_session.id

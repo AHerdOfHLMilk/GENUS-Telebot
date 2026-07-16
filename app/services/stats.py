@@ -63,6 +63,19 @@ def member_stats(database_session, member, semester):
     )
 
 
+def most_recent_closed_session_record(database_session, member, semester):
+    for rehearsal_session in reversed(_closed_sessions(database_session, semester)):
+        if member.id not in expected_member_ids(database_session, rehearsal_session):
+            continue
+        attendance_record = (
+            database_session.query(Attendance)
+            .filter_by(session_id=rehearsal_session.id, member_id=member.id)
+            .one_or_none()
+        )
+        return rehearsal_session, attendance_record
+    return None
+
+
 def section_stats(database_session, section_group, semester):
     section_members = (
         database_session.query(Member)

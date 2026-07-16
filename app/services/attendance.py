@@ -120,6 +120,9 @@ def submit_late_reason(database_session, member, rehearsal_session, reason_text,
 
 
 def edit_attendance(database_session, actor, attendance_record, new_status, new_reason_status, new_reason):
+    if new_status == AttendanceStatus.PRESENT:
+        new_reason_status = ReasonStatus.NONE
+        new_reason = None
     target_member = database_session.get(Member, attendance_record.member_id)
     actor_is_admin = actor.role == MemberRole.ADMIN
     actor_leads_target_section = (

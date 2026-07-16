@@ -1,17 +1,40 @@
 <td id="cell-{{ attendance_record.id }}">
   <form hx-post="/app/grid/cell/{{ attendance_record.id }}"
         hx-target="#cell-{{ attendance_record.id }}" hx-swap="outerHTML">
-    <select name="status">
+    <select name="status" id="status-{{ attendance_record.id }}" onchange="applyPresentLock{{ attendance_record.id }}()">
       {% for status_option in ["present", "late", "absent"] %}
         <option value="{{ status_option }}" {% if attendance_record.status == status_option %}selected{% endif %}>{{ status_option }}</option>
       {% endfor %}
     </select>
-    <select name="reason_status">
+    <select name="reason_status" id="reason-status-{{ attendance_record.id }}">
       {% for reason_option in ["none", "unexcused", "pending", "approved", "rejected"] %}
         <option value="{{ reason_option }}" {% if attendance_record.reason_status == reason_option %}selected{% endif %}>{{ reason_option }}</option>
       {% endfor %}
     </select>
-    <input type="text" name="reason" value="{{ attendance_record.reason or '' }}" placeholder="reason">
+    <input type="text" name="reason" id="reason-{{ attendance_record.id }}" value="{{ attendance_record.reason or '' }}" placeholder="reason">
     <button type="submit">Save</button>
   </form>
+  <script>
+    function applyPresentLock{{ attendance_record.id }}() {
+      var statusSelect = document.getElementById("status-{{ attendance_record.id }}");
+      var reasonStatusSelect = document.getElementById("reason-status-{{ attendance_record.id }}");
+      var reasonInput = document.getElementById("reason-{{ attendance_record.id }}");
+      if (statusSelect.value === "present") {
+        reasonStatusSelect.value = "none";
+        reasonInput.value = "";
+        reasonInput.readOnly = true;
+        reasonStatusSelect.style.pointerEvents = "none";
+        reasonStatusSelect.style.background = "#e9ecef";
+        reasonInput.style.pointerEvents = "none";
+        reasonInput.style.background = "#e9ecef";
+      } else {
+        reasonInput.readOnly = false;
+        reasonStatusSelect.style.pointerEvents = "";
+        reasonStatusSelect.style.background = "";
+        reasonInput.style.pointerEvents = "";
+        reasonInput.style.background = "";
+      }
+    }
+    applyPresentLock{{ attendance_record.id }}();
+  </script>
 </td>
