@@ -37,6 +37,17 @@ def handle_full_name(database_session, telegram_client, member, message_text):
 
 
 def handle_section_choice(database_session, telegram_client, member, section_group_id, callback_query_id):
+    pending_action = members_service.read_pending_action(member)
+    if pending_action is None or pending_action.get("kind") != "awaiting_section_choice":
+        telegram_client.answer_callback_query(
+            callback_query_id,
+            text="You're already registered — ask an admin to change your section.",
+        )
+        return
+    valid_section_ids = [section_group.id for section_group in members_service.list_sections(database_session)]
+    if section_group_id not in valid_section_ids:
+        telegram_client.answer_callback_query(callback_query_id, text="That section is no longer available.")
+        return
     members_service.assign_registration_section(database_session, member, section_group_id)
     telegram_client.answer_callback_query(callback_query_id)
     telegram_client.send_message(

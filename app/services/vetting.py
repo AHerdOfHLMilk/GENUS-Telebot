@@ -1,4 +1,4 @@
-from app.db.models import Attendance, Member, MemberRole, ReasonStatus
+from app.db.models import Attendance, Member, MemberRole, MemberStatus, ReasonStatus
 from app.services.audit import record_audit
 from app.services.members import find_section_leader, list_admins
 
@@ -15,6 +15,8 @@ def resolve_approvers(database_session, submitting_member):
 
 
 def can_vet(database_session, actor, attendance_record):
+    if actor.status != MemberStatus.ACTIVE:
+        return False
     if attendance_record.member_id == actor.id:
         return False
     if actor.role == MemberRole.ADMIN:

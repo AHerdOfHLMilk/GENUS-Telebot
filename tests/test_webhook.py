@@ -56,3 +56,23 @@ def test_webhook_dispatches_start(database_session):
         )
     assert response.status_code == 200
     assert len(recording_client.sent) >= 1
+
+
+def test_webhook_poison_update_still_returns_200(monkeypatch):
+    application, recording_client = _build_test_app()
+
+    def _raise_handle_update(*args, **kwargs):
+        raise ValueError("poison update")
+
+    import app.webhook
+
+    monkeypatch.setattr(app.webhook, "handle_update", _raise_handle_update)
+    poison_update = {"update_id": 1}
+    with TestClient(application) as test_client:
+        response = test_client.post(
+            "/webhook",
+            json=poison_update,
+            headers={"X-Telegram-Bot-Api-Secret-Token": "hook"},
+        )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}

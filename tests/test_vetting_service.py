@@ -1,6 +1,6 @@
 import pytest
 
-from app.db.models import AuditLog, MemberRole, ReasonStatus
+from app.db.models import AuditLog, MemberRole, MemberStatus, ReasonStatus
 from app.services import vetting as vetting_service
 from tests.factories import make_attendance, make_member, make_rehearsal_session, make_section, make_semester
 
@@ -139,6 +139,20 @@ def test_list_pending_for_admin_sees_all_sections(database_session):
     make_attendance(database_session, rehearsal_session, admin, reason="own", reason_status=ReasonStatus.PENDING)
     pending_rows = vetting_service.list_pending_for_approver(database_session, admin)
     assert sorted(row.id for row in pending_rows) == sorted([row_one.id, row_two.id])
+
+
+def test_removed_admin_cannot_vet(database_session, fixed_now):
+    section_group = make_section(database_session)
+    removed_admin = make_member(database_session, section_group, role=MemberRole.ADMIN, status=MemberStatus.REMOVED)
+    member = make_member(database_session, section_group)
+    semester = make_semester(database_session)
+    rehearsal_session = make_rehearsal_session(database_session, semester)
+    attendance_record = make_attendance(
+        database_session, rehearsal_session, member,
+        reason="MC", reason_status=ReasonStatus.PENDING,
+    )
+    with pytest.raises(PermissionError):
+        vetting_service.approve_reason(database_session, removed_admin, attendance_record)
 
 
 def test_member_cannot_vet_own_reason(database_session):

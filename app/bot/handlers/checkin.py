@@ -40,6 +40,9 @@ def handle_checkin_session_choice(database_session, telegram_client, member, ses
     if pending_action is None or pending_action.get("kind") != "choose_checkin_session":
         return
     rehearsal_session = database_session.get(RehearsalSession, session_id)
+    if rehearsal_session is None:
+        telegram_client.answer_callback_query(callback_query_id, text="Session not found.")
+        return
     members_service.set_pending_action(database_session, member, None)
     _complete_checkin(
         database_session,

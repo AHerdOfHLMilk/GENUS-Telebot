@@ -71,3 +71,34 @@ def test_unknown_user_prompted_to_start(database_session):
     handle_update(database_session, recording_client, TEST_SETTINGS, _message_update(902, "hello"))
     first_method, first_payload = recording_client.sent[0]
     assert "/start" in first_payload["text"]
+
+
+def test_active_member_stale_section_callback_rejected(database_session):
+    section_group = make_section(database_session)
+    other_section_group = make_section(database_session, name="Guitar 2")
+    active_member = make_member(database_session, section_group, telegram_id=903)
+    recording_client = RecordingTelegramClient()
+    handle_update(
+        database_session,
+        recording_client,
+        TEST_SETTINGS,
+        _callback_update(903, f"regsection:{other_section_group.id}"),
+    )
+    database_session.refresh(active_member)
+    assert active_member.section_group_id == section_group.id
+    last_method, last_payload = recording_client.sent[-1]
+    assert last_method == "answerCallbackQuery"
+    assert "already registered" in last_payload["text"].lower()
+
+
+def test_pending_member_invalid_section_callback_rejected(database_session):
+    section_group = make_section(database_session)
+    recording_client = RecordingTelegramClient()
+    handle_update(database_session, recording_client, TEST_SETTINGS, _message_update(906, "/start"))
+    handle_update(database_session, recording_client, TEST_SETTINGS, _message_update(906, "Lim Ah Seng"))
+    handle_update(database_session, recording_client, TEST_SETTINGS, _callback_update(906, "regsection:999999"))
+    pending_member = members_service.get_member_by_telegram_id(database_session, 906)
+    assert pending_member.section_group_id is None
+    last_method, last_payload = recording_client.sent[-1]
+    assert last_method == "answerCallbackQuery"
+    assert "no longer available" in last_payload["text"].lower()

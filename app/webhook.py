@@ -1,6 +1,10 @@
+import logging
+
 from fastapi import APIRouter, HTTPException, Request
 
 from app.bot.dispatcher import handle_update
+
+logger = logging.getLogger(__name__)
 
 webhook_router = APIRouter()
 
@@ -20,6 +24,9 @@ def receive_webhook(request: Request, update: dict):
             update,
         )
         database_session.commit()
+    except Exception:
+        database_session.rollback()
+        logger.exception("webhook update handling failed")
     finally:
         database_session.close()
     return {"ok": True}

@@ -34,11 +34,14 @@ def handle_cant_attend(database_session, telegram_client, member):
 
 def handle_absence_session_choice(database_session, telegram_client, member, session_id, callback_query_id):
     telegram_client.answer_callback_query(callback_query_id)
+    rehearsal_session = database_session.get(RehearsalSession, session_id)
+    if rehearsal_session is None:
+        telegram_client.answer_callback_query(callback_query_id, text="Session not found.")
+        return
     members_service.set_pending_action(database_session, member, {
         "kind": "awaiting_absence_reason",
         "session_id": session_id,
     })
-    rehearsal_session = database_session.get(RehearsalSession, session_id)
     telegram_client.send_message(
         chat_id=member.telegram_id,
         text=f"Declaring absence for {rehearsal_session.title} {rehearsal_session.session_date}. What's your reason?",

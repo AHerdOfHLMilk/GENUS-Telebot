@@ -2002,7 +2002,7 @@ git commit -m "Add attendance service: check-in, absence, retro reasons, edits"
 - Consumes: models (Task 2), `members.find_section_leader` + `members.list_admins` (Task 5), `record_audit` (Task 2).
 - Produces:
   - `resolve_approvers(database_session, submitting_member) -> list[Member]` — SECTION_LEADER submitter → all admins; MEMBER or ADMIN submitter → their section leader (single-item list); empty/vacant leader → all admins (fallback).
-  - `can_vet(database_session, actor, attendance_record) -> bool` — actor in resolve_approvers for the record's member, OR actor is ADMIN — but never for the actor's own record (always False if actor's id matches the attendance member's id).
+  - `can_vet(database_session, actor, attendance_record) -> bool` — False unless `actor.status == MemberStatus.ACTIVE` (a removed/pending actor can never vet); actor in resolve_approvers for the record's member, OR actor is ADMIN — but never for the actor's own record (always False if actor's id matches the attendance member's id).
   - `approve_reason(database_session, actor, attendance_record) -> None` — requires `can_vet` (raises `PermissionError`) and `reason_status == PENDING` (raises `ValueError`); sets APPROVED; audits `vetting.approve`.
   - `reject_reason(database_session, actor, attendance_record) -> None` — same checks; sets REJECTED; audits.
   - `list_pending_for_approver(database_session, approver) -> list[Attendance]` — PENDING rows the approver may vet: ADMIN → all pending; SECTION_LEADER → pending rows of members in their section (excluding their own rows).
@@ -2101,7 +2101,7 @@ Expected: FAIL with `ImportError`
 
 `app/services/vetting.py`:
 ```python
-from app.db.models import Attendance, Member, MemberRole, ReasonStatus
+from app.db.models import Attendance, Member, MemberRole, MemberStatus, ReasonStatus
 from app.services.audit import record_audit
 from app.services.members import find_section_leader, list_admins
 
@@ -2118,6 +2118,8 @@ def resolve_approvers(database_session, submitting_member):
 
 
 def can_vet(database_session, actor, attendance_record):
+    if actor.status != MemberStatus.ACTIVE:
+        return False
     if attendance_record.member_id == actor.id:
         return False
     if actor.role == MemberRole.ADMIN:
@@ -2774,6 +2776,17 @@ def handle_full_name(database_session, telegram_client, member, message_text):
 
 
 def handle_section_choice(database_session, telegram_client, member, section_group_id, callback_query_id):
+    pending_action = members_service.read_pending_action(member)
+    if pending_action is None or pending_action.get("kind") != "awaiting_section_choice":
+        telegram_client.answer_callback_query(
+            callback_query_id,
+            text="You're already registered — ask an admin to change your section.",
+        )
+        return
+    valid_section_ids = [section_group.id for section_group in members_service.list_sections(database_session)]
+    if section_group_id not in valid_section_ids:
+        telegram_client.answer_callback_query(callback_query_id, text="That section is no longer available.")
+        return
     members_service.assign_registration_section(database_session, member, section_group_id)
     telegram_client.answer_callback_query(callback_query_id)
     telegram_client.send_message(
@@ -3146,6 +3159,9 @@ def handle_checkin_session_choice(database_session, telegram_client, member, ses
     if pending_action is None or pending_action.get("kind") != "choose_checkin_session":
         return
     rehearsal_session = database_session.get(RehearsalSession, session_id)
+    if rehearsal_session is None:
+        telegram_client.answer_callback_query(callback_query_id, text="Session not found.")
+        return
     members_service.set_pending_action(database_session, member, None)
     _complete_checkin(
         database_session,
@@ -3241,11 +3257,14 @@ def handle_cant_attend(database_session, telegram_client, member):
 
 def handle_absence_session_choice(database_session, telegram_client, member, session_id, callback_query_id):
     telegram_client.answer_callback_query(callback_query_id)
+    rehearsal_session = database_session.get(RehearsalSession, session_id)
+    if rehearsal_session is None:
+        telegram_client.answer_callback_query(callback_query_id, text="Session not found.")
+        return
     members_service.set_pending_action(database_session, member, {
         "kind": "awaiting_absence_reason",
         "session_id": session_id,
     })
-    rehearsal_session = database_session.get(RehearsalSession, session_id)
     telegram_client.send_message(
         chat_id=member.telegram_id,
         text=f"Declaring absence for {rehearsal_session.title} {rehearsal_session.session_date}. What's your reason?",
@@ -3290,8 +3309,8 @@ git commit -m "Add check-in and absence bot handlers"
 **Interfaces:**
 - Consumes: vetting service (Task 8), notifications (Task 10), dispatcher (Task 10), `Settings` (Task 1), `build_session_factory` (Task 2).
 - Produces: `vetting.handle_vet_callback(database_session, telegram_client, actor, attendance_id, decision, callback_query_id)` — loads record; approve/reject via service; `PermissionError` → answer callback "Not allowed"; `ValueError` → "Already vetted"; success → answer callback "Done" + `notify_member_of_decision` ("Your reason for {title} was approved ✅" / "…rejected — your section leader will follow up ❌").
-- Produces: `create_app(settings=None, session_factory=None, telegram_client=None) -> FastAPI` in `app.main` — stores the three on `app.state`; when arguments are None builds real ones from `load_settings()`; registers webhook router; startup handler calls `telegram_client.set_webhook(f"{settings.app_base_url}/webhook", settings.webhook_secret)` only when `settings.app_base_url` and `settings.bot_token` are both non-empty.
-- Produces: `POST /webhook` in `app.webhook` — rejects with 403 unless header `X-Telegram-Bot-Api-Secret-Token` equals `settings.webhook_secret`; opens a DB session from `app.state.session_factory`, calls `handle_update`, commits, closes, returns `{"ok": True}`.
+- Produces: `create_app(settings=None, session_factory=None, telegram_client=None) -> FastAPI` in `app.main` — stores the three on `app.state`; when arguments are None builds real ones from `load_settings()`; registers webhook router; startup handler calls `telegram_client.set_webhook(f"{settings.app_base_url}/webhook", settings.webhook_secret)` only when `settings.app_base_url` and `settings.bot_token` are both non-empty. As of Task 19, `create_app` also fails fast: when `settings.app_base_url != ""` (the production signal) it raises `RuntimeError` if `webhook_secret` or `session_cookie_secret` is empty, so a misconfigured production deploy cannot silently boot with blank secrets.
+- Produces: `POST /webhook` in `app.webhook` — rejects with 403 unless header `X-Telegram-Bot-Api-Secret-Token` equals `settings.webhook_secret`; opens a DB session from `app.state.session_factory`, calls `handle_update` inside a try/except that rolls back and logs (but always returns `{"ok": True}`) so one poison update cannot stall the bot, commits on success, closes, returns `{"ok": True}`.
 - Produces: `python -m app.dev_poll` — long-polling loop for local dev (no test; manual tool).
 
 - [ ] **Step 1: Write the failing tests**
@@ -3446,9 +3465,13 @@ def handle_vet_callback(database_session, telegram_client, actor, attendance_id,
 
 `app/webhook.py`:
 ```python
+import logging
+
 from fastapi import APIRouter, HTTPException, Request
 
 from app.bot.dispatcher import handle_update
+
+logger = logging.getLogger(__name__)
 
 webhook_router = APIRouter()
 
@@ -3468,10 +3491,15 @@ def receive_webhook(request: Request, update: dict):
             update,
         )
         database_session.commit()
+    except Exception:
+        database_session.rollback()
+        logger.exception("webhook update handling failed")
     finally:
         database_session.close()
     return {"ok": True}
 ```
+
+Note: the handler call is wrapped in a catch-all `except Exception` so a single malformed/poison update cannot stall the bot — Telegram always gets `{"ok": True}` (HTTP 200) so it will not endlessly redeliver the same failing update; the exception is logged via `logger.exception` for operator visibility. This guard was added during the final pre-merge review pass (see "Final review hardening" note at the end of Task 18).
 
 `app/main.py`:
 ```python
@@ -3488,6 +3516,11 @@ from app.webhook import webhook_router
 def create_app(settings=None, session_factory=None, telegram_client=None):
     if settings is None:
         settings = load_settings()
+    if settings.app_base_url != "":
+        if settings.webhook_secret == "":
+            raise RuntimeError("WEBHOOK_SECRET must be set when APP_BASE_URL is configured")
+        if settings.session_cookie_secret == "":
+            raise RuntimeError("SESSION_COOKIE_SECRET must be set when APP_BASE_URL is configured")
     if session_factory is None:
         database_engine = create_database_engine(settings.database_url)
         session_factory = build_session_factory(database_engine)
@@ -3511,7 +3544,7 @@ def create_app(settings=None, session_factory=None, telegram_client=None):
 app = create_app()
 ```
 
-**Note:** `TEST_SETTINGS.app_base_url` is non-empty but `RecordingTelegramClient.call_method` records instead of hitting the network, so lifespan startup is safe in tests.
+**Note:** `TEST_SETTINGS.app_base_url` is non-empty but `RecordingTelegramClient.call_method` records instead of hitting the network, so lifespan startup is safe in tests. `TEST_SETTINGS` also carries non-empty `webhook_secret` and `session_cookie_secret` so it satisfies the production-secrets guard above (added during the final pre-merge review pass, see "Final review hardening" note at the end of Task 18) — a `Settings` with `app_base_url` set but either secret blank raises `RuntimeError` before the app is built.
 
 `app/dev_poll.py`:
 ```python
@@ -4132,9 +4165,12 @@ def login_with_init_data(
         return PlainTextResponse("Ask an admin to approve your registration.", status_code=403)
     redirect_response = RedirectResponse("/app", status_code=303)
     cookie_value = create_session_cookie_value(member.id, settings.session_cookie_secret)
-    redirect_response.set_cookie(SESSION_COOKIE_NAME, cookie_value, httponly=True, samesite="lax")
+    cookie_is_secure = settings.app_base_url.startswith("https")
+    redirect_response.set_cookie(SESSION_COOKIE_NAME, cookie_value, httponly=True, samesite="lax", secure=cookie_is_secure)
     return redirect_response
 ```
+
+**Note:** `secure=cookie_is_secure` was added during the final pre-merge review pass (see "Final review hardening" note at the end of Task 18) so the session cookie carries the `Secure` attribute whenever the deployment's `APP_BASE_URL` is HTTPS (i.e. in production), preventing it from ever being sent over a plaintext connection.
 
 `app/web/routes/home.py`:
 ```python
@@ -5519,6 +5555,16 @@ Manual E2E (needs real bot token; performed at deploy time, results reported to 
 git add Procfile .python-version README.md
 git commit -m "Add Heroku deploy files and README"
 ```
+
+### Final review hardening (pre-merge)
+
+A whole-branch review before merging `build-attendance-system` to `main` (ahead of go-live for a real 60-person ensemble) found five small, security-relevant gaps. All five are fixed in the code and covered by new tests; this note is the pointer the per-task code listings above reference.
+
+- **F1 — stale registration keyboard let an active member silently reassign their own section.** `app/bot/handlers/registration.py::handle_section_choice` now rejects the `regsection:` callback unless the member's `pending_action.kind == "awaiting_section_choice"` (answers "You're already registered — ask an admin to change your section." otherwise), and validates the chosen `section_group_id` against `members_service.list_sections` (answers "That section is no longer available." if not). Covered by `tests/test_bot_registration.py::test_active_member_stale_section_callback_rejected` and `::test_pending_member_invalid_section_callback_rejected`.
+- **F2 — webhook had no catch-all; one poison update could stall the bot.** `app/webhook.py::receive_webhook` now wraps `handle_update` in `try/except Exception` — rolls back, logs via `logger.exception`, and still returns `{"ok": True}` (HTTP 200) so Telegram never redelivers the same failing update. Additionally, `app/bot/handlers/checkin.py::handle_checkin_session_choice` and `app/bot/handlers/absence.py::handle_absence_session_choice` now guard `database_session.get(RehearsalSession, session_id)` — if `None`, they answer the callback with "Session not found." and return, instead of raising `AttributeError` on a bad/stale session id. Covered by `tests/test_webhook.py::test_webhook_poison_update_still_returns_200`, `tests/test_bot_checkin.py::test_checkin_session_choice_missing_session_answers_not_found`, `tests/test_bot_absence.py::test_absence_session_choice_missing_session_answers_not_found`.
+- **F3 — production could boot with empty secrets.** `app/main.py::create_app` now fails fast: once `settings` is resolved, if `settings.app_base_url != ""` (the production signal) it raises `RuntimeError` when `webhook_secret` or `session_cookie_secret` is empty. Covered by `tests/test_main.py`.
+- **F4 — session cookie missing `Secure` on HTTPS.** `app/web/routes/auth_routes.py::login_with_init_data` now computes `cookie_is_secure = settings.app_base_url.startswith("https")` and passes `secure=cookie_is_secure` to `set_cookie`. Covered by `tests/test_web_auth_routes.py::test_successful_initdata_login_sets_secure_cookie`.
+- **F5 — `can_vet` ignored actor status; a removed admin kept bot-side vetting power.** `app/services/vetting.py::can_vet` now returns `False` immediately when `actor.status != MemberStatus.ACTIVE`, before any role/approver checks. Covered by `tests/test_vetting_service.py::test_removed_admin_cannot_vet`.
 
 ---
 

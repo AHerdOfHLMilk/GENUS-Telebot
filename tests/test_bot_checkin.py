@@ -82,6 +82,25 @@ def test_out_of_radius_rejected_no_record(database_session, fixed_now):
     assert "venue" in last_payload["text"].lower()
 
 
+def test_checkin_session_choice_missing_session_answers_not_found(database_session, fixed_now):
+    fixed_now(datetime(2026, 8, 14, 19, 5))
+    section_group = make_section(database_session)
+    member = make_member(database_session, section_group, telegram_id=705)
+    from tests.test_bot_registration import _callback_update
+    from app.services import members as members_service
+    members_service.set_pending_action(database_session, member, {
+        "kind": "choose_checkin_session",
+        "latitude": UCC_LAT,
+        "longitude": UCC_LNG,
+        "horizontal_accuracy_m": 20.0,
+    })
+    recording_client = RecordingTelegramClient()
+    handle_update(database_session, recording_client, TEST_SETTINGS, _callback_update(705, "checkinsession:999999"))
+    assert database_session.query(Attendance).count() == 0
+    answer_calls = [payload for method, payload in recording_client.sent if method == "answerCallbackQuery"]
+    assert any("session not found" in payload.get("text", "").lower() for payload in answer_calls)
+
+
 def test_two_open_sessions_asks_which(database_session, fixed_now):
     fixed_now(datetime(2026, 8, 14, 19, 5))
     section_group = make_section(database_session)

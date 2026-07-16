@@ -28,5 +28,6 @@ def login_with_init_data(
         return PlainTextResponse("Ask an admin to approve your registration.", status_code=403)
     redirect_response = RedirectResponse("/app", status_code=303)
     cookie_value = create_session_cookie_value(member.id, settings.session_cookie_secret)
-    redirect_response.set_cookie(SESSION_COOKIE_NAME, cookie_value, httponly=True, samesite="lax")
+    cookie_is_secure = settings.app_base_url.startswith("https")
+    redirect_response.set_cookie(SESSION_COOKIE_NAME, cookie_value, httponly=True, samesite="lax", secure=cookie_is_secure)
     return redirect_response

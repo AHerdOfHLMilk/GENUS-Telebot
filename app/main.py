@@ -19,6 +19,11 @@ from app.webhook import webhook_router
 def create_app(settings=None, session_factory=None, telegram_client=None):
     if settings is None:
         settings = load_settings()
+    if settings.app_base_url != "":
+        if settings.webhook_secret == "":
+            raise RuntimeError("WEBHOOK_SECRET must be set when APP_BASE_URL is configured")
+        if settings.session_cookie_secret == "":
+            raise RuntimeError("SESSION_COOKIE_SECRET must be set when APP_BASE_URL is configured")
     if session_factory is None:
         database_engine = create_database_engine(settings.database_url)
         session_factory = build_session_factory(database_engine)
