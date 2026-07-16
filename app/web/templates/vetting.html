@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Pending reasons</h2>
+{% if pending_rows %}
+<table>
+  <tr><th>Member</th><th>Session</th><th>Status</th><th>Reason</th><th>Decision</th></tr>
+  {% for row in pending_rows %}
+    {% include "vetting_row.html" %}
+  {% endfor %}
+</table>
+{% else %}
+<p>Nothing pending 🎉</p>
+{% endif %}
+{% endblock %}

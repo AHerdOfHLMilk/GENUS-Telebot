@@ -1,0 +1,17 @@
+<td id="cell-{{ attendance_record.id }}">
+  <form hx-post="/app/grid/cell/{{ attendance_record.id }}"
+        hx-target="#cell-{{ attendance_record.id }}" hx-swap="outerHTML">
+    <select name="status">
+      {% for status_option in ["present", "late", "absent"] %}
+        <option value="{{ status_option }}" {% if attendance_record.status == status_option %}selected{% endif %}>{{ status_option }}</option>
+      {% endfor %}
+    </select>
+    <select name="reason_status">
+      {% for reason_option in ["none", "unexcused", "pending", "approved", "rejected"] %}
+        <option value="{{ reason_option }}" {% if attendance_record.reason_status == reason_option %}selected{% endif %}>{{ reason_option }}</option>
+      {% endfor %}
+    </select>
+    <input type="text" name="reason" value="{{ attendance_record.reason or '' }}" placeholder="reason">
+    <button type="submit">Save</button>
+  </form>
+</td>

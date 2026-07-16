@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}GENUS Attendance{% endblock %}</title>
+  <script src="/static/htmx.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 0 1rem 2rem; background: #fafafa; }
+    nav { display: flex; gap: 1rem; padding: 0.8rem 0; border-bottom: 1px solid #ddd; margin-bottom: 1rem; flex-wrap: wrap; }
+    nav a { text-decoration: none; color: #0a58ca; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #ccc; padding: 0.3rem 0.5rem; text-align: left; font-size: 0.9rem; }
+    .cell-present { background: #c8e6c9; }
+    .cell-late { background: #fff3cd; }
+    .cell-absent-ok { background: #cfe2ff; }
+    .cell-absent-bad { background: #f8d7da; }
+    .pill { border-radius: 999px; padding: 0.1rem 0.6rem; font-size: 0.8rem; }
+    button { cursor: pointer; }
+  </style>
+</head>
+<body>
+<nav>
+  <a href="/app">Home</a>
+  {% if current_member.role != "member" %}
+    <a href="/app/vetting">Vetting</a>
+    <a href="/app/grid">Grid</a>
+    <a href="/app/stats">Stats</a>
+  {% endif %}
+  {% if current_member.role == "admin" %}
+    <a href="/app/admin/members">Members</a>
+    <a href="/app/admin/groups">Groups</a>
+    <a href="/app/admin/sessions">Sessions</a>
+    <a href="/app/admin/semester">Semester</a>
+    <a href="/app/admin/audit">Audit</a>
+  {% endif %}
+</nav>
+{% block content %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Create semester</h2>
+<form method="post" action="/app/admin/semester">
+  <input type="text" name="name" placeholder="e.g. AY26/27 Sem 1" required>
+  <input type="date" name="start_date" required>
+  <input type="date" name="end_date" required>
+  <button type="submit">Create</button>
+</form>
+<h2>Semesters</h2>
+<table>
+  <tr><th>Name</th><th>Status</th><th>Actions</th></tr>
+  {% for semester in all_semesters %}
+  <tr>
+    <td>{{ semester.name }}</td>
+    <td>{{ semester.status }}</td>
+    <td>
+      <a href="/app/admin/semester/{{ semester.id }}/export.csv">Export CSV</a>
+      {% if semester.status == "active" %}
+      <form method="post" action="/app/admin/semester/{{ semester.id }}/close" style="display:inline"
+            onsubmit="return confirm('Close this semester? This closes all open sessions.')">
+        <button type="submit">Close semester</button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}

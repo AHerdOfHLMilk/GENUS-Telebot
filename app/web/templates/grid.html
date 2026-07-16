@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Attendance grid</h2>
+{% if session_list %}
+<div style="overflow-x: auto;">
+<table>
+  <tr>
+    <th>Member</th>
+    {% for rehearsal_session in session_list %}
+      <th>{{ rehearsal_session.session_date }}<br>{{ rehearsal_session.title }}</th>
+    {% endfor %}
+  </tr>
+  {% for grid_member, attendance_by_session_id in member_rows %}
+  <tr>
+    <td>{{ grid_member.full_name }}</td>
+    {% for rehearsal_session in session_list %}
+      {% set attendance_record = attendance_by_session_id.get(rehearsal_session.id) %}
+      {% if attendance_record %}
+        {% include "grid_cell.html" %}
+      {% else %}
+        <td></td>
+      {% endif %}
+    {% endfor %}
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% else %}
+<p>No sessions yet.</p>
+{% endif %}
+{% endblock %}

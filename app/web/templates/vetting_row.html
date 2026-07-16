@@ -1,0 +1,16 @@
+<tr id="vetting-row-{{ row.attendance_record.id }}">
+  <td>{{ row.target_member.full_name }}</td>
+  <td>{{ row.rehearsal_session.title }} {{ row.rehearsal_session.session_date }}</td>
+  <td>{{ row.attendance_record.status }}</td>
+  <td>{{ row.attendance_record.reason }}</td>
+  <td>
+    {% if decided %}
+      <span class="pill">{{ row.attendance_record.reason_status }}</span>
+    {% else %}
+      <button hx-post="/app/vetting/{{ row.attendance_record.id }}/approve"
+              hx-target="#vetting-row-{{ row.attendance_record.id }}" hx-swap="outerHTML">✅</button>
+      <button hx-post="/app/vetting/{{ row.attendance_record.id }}/reject"
+              hx-target="#vetting-row-{{ row.attendance_record.id }}" hx-swap="outerHTML">❌</button>
+    {% endif %}
+  </td>
+</tr>

@@ -551,7 +551,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'app.db'`
 ```python
 from datetime import date, datetime, time
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, Time, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, Time, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -624,7 +624,7 @@ class GroupMember(Base):
 class Member(Base):
     __tablename__ = "members"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    telegram_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False, unique=True)
     full_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     role: Mapped[str] = mapped_column(String(20), nullable=False, default=MemberRole.MEMBER)
     section_group_id: Mapped[int | None] = mapped_column(ForeignKey("groups.id"), nullable=True)
@@ -712,15 +712,23 @@ from app.db.models import AuditLog
 from app.timeutil import now_singapore
 
 
-def record_audit(database_session, actor_id, action, entity, entity_id, before_payload, after_payload):
-    if before_payload is None:
-        before_json = None
-    else:
-        before_json = json.dumps(before_payload)
-    if after_payload is None:
-        after_json = None
-    else:
-        after_json = json.dumps(after_payload)
+def _serialize_payload(payload: dict | None) -> str | None:
+    if payload is None:
+        return None
+    return json.dumps(payload)
+
+
+def record_audit(
+    database_session,
+    actor_id: int | None,
+    action: str,
+    entity: str,
+    entity_id: int | None,
+    before_payload: dict | None,
+    after_payload: dict | None,
+) -> AuditLog:
+    before_json = _serialize_payload(before_payload)
+    after_json = _serialize_payload(after_payload)
     audit_entry = AuditLog(
         actor_id=actor_id,
         action=action,
@@ -820,7 +828,7 @@ import math
 EARTH_RADIUS_M = 6371000.0
 
 
-def haversine_distance_meters(lat_a, lng_a, lat_b, lng_b):
+def haversine_distance_meters(lat_a: float, lng_a: float, lat_b: float, lng_b: float) -> float:
     lat_a_rad = math.radians(lat_a)
     lat_b_rad = math.radians(lat_b)
     delta_lat_rad = math.radians(lat_b - lat_a)
@@ -929,8 +937,13 @@ class TelegramClient:
 
     def call_method(self, method_name, payload):
         url = f"{TELEGRAM_API_BASE}/bot{self.bot_token}/{method_name}"
-        response = self.http_client.post(url, json=payload)
-        response_body = response.json()
+        try:
+            response = self.http_client.post(url, json=payload)
+            response_body = response.json()
+        except httpx.HTTPError as http_error:
+            raise TelegramApiError(f"telegram request failed: {http_error}") from http_error
+        except ValueError as json_error:
+            raise TelegramApiError("telegram returned a non-JSON response") from json_error
         if not response_body.get("ok"):
             raise TelegramApiError(response_body.get("description", "unknown telegram error"))
         return response_body["result"]
@@ -1006,16 +1019,16 @@ git commit -m "Add thin Telegram client and recording test helper"
   - `get_member_by_telegram_id(database_session, telegram_id) -> Member | None`
   - `start_registration(database_session, telegram_id) -> Member` — creates `Member(status=PENDING, full_name="", pending_action='{"kind": "awaiting_full_name"}')`; returns existing member unchanged if telegram_id known.
   - `save_registration_name(database_session, member, full_name) -> None` — sets name, sets `pending_action='{"kind": "awaiting_section_choice"}'`.
-  - `assign_registration_section(database_session, member, section_group_id) -> None` — sets section, clears `pending_action`.
+  - `assign_registration_section(database_session, member, section_group_id) -> None` — sets section, clears `pending_action`, audits `member.register_section` (self-action, actor is the registering member).
   - `approve_member(database_session, actor, member) -> None` — PENDING → ACTIVE, audits `member.approve`.
   - `set_member_role(database_session, actor, member, new_role) -> None` — audits `member.set_role`.
   - `set_member_section(database_session, actor, member, section_group_id) -> None` — audits `member.set_section`.
   - `remove_member(database_session, actor, member) -> None` — status REMOVED, audits.
   - `create_group(database_session, actor, name, kind) -> Group` — audits `group.create`.
-  - `set_group_membership(database_session, actor, group, member_ids) -> None` — replaces `GroupMember` rows for the group, audits with before/after id lists.
+  - `set_group_membership(database_session, actor, group, member_ids) -> None` — diff-based update: deletes `GroupMember` rows no longer requested, adds rows for newly requested member ids, leaves overlapping rows untouched (avoids issuing a DELETE+INSERT pair for the same composite key), audits with before/after id lists.
   - `list_sections(database_session) -> list[Group]` — active groups of kind SECTION.
   - `list_admins(database_session) -> list[Member]` — ACTIVE admins.
-  - `find_section_leader(database_session, section_group_id) -> Member | None` — ACTIVE member with role SECTION_LEADER in that section.
+  - `find_section_leader(database_session, section_group_id) -> Member | None` — ACTIVE member with role SECTION_LEADER in that section; if more than one exists (data anomaly), deterministically returns the lowest-id leader instead of raising.
   - `set_pending_action(database_session, member, pending_action_payload: dict | None) -> None` — JSON-encodes (or clears when None).
   - `read_pending_action(member) -> dict | None`.
 
@@ -1071,6 +1084,14 @@ def test_find_section_leader_returns_none_when_vacant(database_session):
     assert members_service.find_section_leader(database_session, section_group.id) is None
 
 
+def test_find_section_leader_tolerates_two_leaders(database_session):
+    section_group = make_section(database_session)
+    first_leader = make_member(database_session, section_group, role=MemberRole.SECTION_LEADER)
+    make_member(database_session, section_group, role=MemberRole.SECTION_LEADER)
+    resolved_leader = members_service.find_section_leader(database_session, section_group.id)
+    assert resolved_leader.id == first_leader.id
+
+
 def test_set_group_membership_replaces_rows(database_session, fixed_now):
     section_group = make_section(database_session)
     admin = make_member(database_session, section_group, role=MemberRole.ADMIN)
@@ -1081,6 +1102,28 @@ def test_set_group_membership_replaces_rows(database_session, fixed_now):
     members_service.set_group_membership(database_session, admin, custom_group, [member_b.id])
     remaining_rows = database_session.query(GroupMember).filter_by(group_id=custom_group.id).all()
     assert [row.member_id for row in remaining_rows] == [member_b.id]
+
+
+def test_set_group_membership_handles_overlap(database_session, fixed_now):
+    section_group = make_section(database_session)
+    admin = make_member(database_session, section_group, role=MemberRole.ADMIN)
+    member_a = make_member(database_session, section_group)
+    member_b = make_member(database_session, section_group)
+    custom_group = members_service.create_group(database_session, admin, "Overlap", GroupKind.CUSTOM)
+    members_service.set_group_membership(database_session, admin, custom_group, [member_a.id])
+    members_service.set_group_membership(database_session, admin, custom_group, [member_a.id, member_b.id])
+    remaining_rows = database_session.query(GroupMember).filter_by(group_id=custom_group.id).all()
+    assert sorted(row.member_id for row in remaining_rows) == sorted([member_a.id, member_b.id])
+
+
+def test_assign_registration_section_writes_audit(database_session, fixed_now):
+    from app.db.models import AuditLog
+    section_group = make_section(database_session)
+    member = members_service.start_registration(database_session, telegram_id=558)
+    members_service.save_registration_name(database_session, member, "Audit Test")
+    members_service.assign_registration_section(database_session, member, section_group.id)
+    audit_entry = database_session.query(AuditLog).filter_by(action="member.register_section").one()
+    assert audit_entry.actor_id == member.id
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
@@ -1125,9 +1168,19 @@ def save_registration_name(database_session, member, full_name):
 
 
 def assign_registration_section(database_session, member, section_group_id):
+    previous_section_group_id = member.section_group_id
     member.section_group_id = section_group_id
     member.pending_action = None
     database_session.flush()
+    record_audit(
+        database_session,
+        actor_id=member.id,
+        action="member.register_section",
+        entity="member",
+        entity_id=member.id,
+        before_payload={"section_group_id": previous_section_group_id},
+        after_payload={"section_group_id": section_group_id},
+    )
 
 
 def approve_member(database_session, actor, member):
@@ -1205,10 +1258,14 @@ def create_group(database_session, actor, name, kind):
 def set_group_membership(database_session, actor, group, member_ids):
     existing_rows = database_session.query(GroupMember).filter_by(group_id=group.id).all()
     previous_member_ids = [row.member_id for row in existing_rows]
+    requested_member_ids = set(member_ids)
     for row in existing_rows:
-        database_session.delete(row)
+        if row.member_id not in requested_member_ids:
+            database_session.delete(row)
+    already_present_member_ids = set(previous_member_ids)
     for member_id in member_ids:
-        database_session.add(GroupMember(group_id=group.id, member_id=member_id))
+        if member_id not in already_present_member_ids:
+            database_session.add(GroupMember(group_id=group.id, member_id=member_id))
     database_session.flush()
     record_audit(
         database_session,
@@ -1246,7 +1303,8 @@ def find_section_leader(database_session, section_group_id):
             role=MemberRole.SECTION_LEADER,
             status=MemberStatus.ACTIVE,
         )
-        .one_or_none()
+        .order_by(Member.id)
+        .first()
     )
 
 
@@ -1266,11 +1324,14 @@ def read_pending_action(member):
 
 - [ ] **Step 4: Run tests to verify they pass, then commit**
 
-Run: `python -m pytest tests/test_members_service.py -v` → 7 passed
+Run: `python -m pytest tests/test_members_service.py -v` → 10 passed
 ```bash
 git add app/services/members.py tests/test_members_service.py
 git commit -m "Add members service: registration, approval, roles, groups"
 ```
+
+Later hardened per review findings (audit on self-registration, deterministic section-leader
+lookup, diff-based group membership update) — see `.superpowers/sdd/task-5-report.md`.
 
 ---
 
@@ -1503,18 +1564,25 @@ def expected_member_ids(database_session, rehearsal_session):
     if target_group.kind == GroupKind.SECTION:
         section_members = active_members_query.filter_by(section_group_id=target_group.id).all()
         return [member.id for member in section_members]
-    membership_rows = database_session.query(GroupMember).filter_by(group_id=target_group.id).all()
-    member_ids_in_group = [row.member_id for row in membership_rows]
-    group_members = active_members_query.filter(Member.id.in_(member_ids_in_group)).all()
-    return [member.id for member in group_members]
+    elif target_group.kind == GroupKind.CUSTOM:
+        membership_rows = database_session.query(GroupMember).filter_by(group_id=target_group.id).all()
+        member_ids_in_group = [row.member_id for row in membership_rows]
+        group_members = active_members_query.filter(Member.id.in_(member_ids_in_group)).all()
+        return [member.id for member in group_members]
+    else:
+        raise ValueError(f"unknown group kind: {target_group.kind}")
 
 
 def open_session(database_session, rehearsal_session):
+    if rehearsal_session.status != SessionStatus.SCHEDULED:
+        raise ValueError("session is not scheduled")
     rehearsal_session.status = SessionStatus.OPEN
     database_session.flush()
 
 
 def close_session(database_session, rehearsal_session):
+    if rehearsal_session.status != SessionStatus.OPEN:
+        raise ValueError("session is not open")
     rehearsal_session.status = SessionStatus.CLOSED
     existing_rows = database_session.query(Attendance).filter_by(session_id=rehearsal_session.id).all()
     member_ids_with_records = {row.member_id for row in existing_rows}
@@ -1611,7 +1679,7 @@ git commit -m "Add semester and session service with close sweep"
 - Produces:
   - `class CheckinRejection(Exception)` with attribute `user_message: str`.
   - `record_checkin(database_session, member, rehearsal_session, latitude, longitude, horizontal_accuracy_m, checkin_time) -> Attendance` — validation order: session OPEN (else reject "This session is not open for check-in."); accuracy `<= GPS_ACCURACY_GATE_M` (else reject "Your GPS accuracy is too low (±{accuracy} m). Move to open sky and try again."); distance `<= radius_m` (else reject "You appear to be {distance} m from {venue_name} — check-in requires being at the venue."); duplicate row for (session, member) (reject "You already have an attendance record for this session."). On success: PRESENT if `checkin_time <= start + grace_minutes`, else LATE with `reason_status=UNEXCUSED`; stores coords/accuracy/time, `source=SELF`.
-  - `declare_absence(database_session, member, rehearsal_session, reason_text, declared_at) -> Attendance` — creates or updates the member's row to ABSENT/`reason_status=PENDING` with reason; allowed while session SCHEDULED/OPEN, or CLOSED within `RETRO_REASON_WINDOW_HOURS` of end (else raises `CheckinRejection` "The 24h window to submit a reason for this session has passed — contact your section leader."); overwrites UNEXCUSED auto-absences (source stays AUTO for the auto row it upgrades — set `source=SELF` on upgrade); rejects if row exists with status PRESENT.
+  - `declare_absence(database_session, member, rehearsal_session, reason_text, declared_at) -> Attendance` — creates or updates the member's row to ABSENT/`reason_status=PENDING` with reason; allowed while session SCHEDULED/OPEN, or CLOSED within `RETRO_REASON_WINDOW_HOURS` of end (else raises `CheckinRejection` "The 24h window to submit a reason for this session has passed — contact your section leader."); overwrites UNEXCUSED auto-absences (source stays AUTO for the auto row it upgrades — set `source=SELF` on upgrade); rejects PRESENT and LATE rows; late members use submit_late_reason.
   - `submit_late_reason(database_session, member, rehearsal_session, reason_text, submitted_at) -> Attendance` — same window rule; only valid on a LATE row belonging to the member; sets reason + `reason_status=PENDING`.
   - `edit_attendance(database_session, actor, attendance_record, new_status, new_reason_status, new_reason) -> None` — permission: actor is ADMIN, or actor is SECTION_LEADER and the target member's `section_group_id` equals the actor's; raises `PermissionError` otherwise. Sets `edited_by`, `edited_at`, `source=MANUAL_EDIT`, audits `attendance.edit` with before/after payloads.
 
@@ -1847,6 +1915,10 @@ def declare_absence(database_session, member, rehearsal_session, reason_text, de
     if existing_row is not None:
         if existing_row.status == AttendanceStatus.PRESENT:
             raise CheckinRejection("You are already marked present for this session.")
+        if existing_row.status == AttendanceStatus.LATE:
+            raise CheckinRejection(
+                "You're already marked late for this session — reply with your late reason instead."
+            )
         existing_row.status = AttendanceStatus.ABSENT
         existing_row.reason = reason_text
         existing_row.reason_status = ReasonStatus.PENDING
@@ -1882,6 +1954,7 @@ def edit_attendance(database_session, actor, attendance_record, new_status, new_
     actor_is_admin = actor.role == MemberRole.ADMIN
     actor_leads_target_section = (
         actor.role == MemberRole.SECTION_LEADER
+        and actor.section_group_id is not None
         and actor.section_group_id == target_member.section_group_id
     )
     if not actor_is_admin and not actor_leads_target_section:
@@ -1929,7 +2002,7 @@ git commit -m "Add attendance service: check-in, absence, retro reasons, edits"
 - Consumes: models (Task 2), `members.find_section_leader` + `members.list_admins` (Task 5), `record_audit` (Task 2).
 - Produces:
   - `resolve_approvers(database_session, submitting_member) -> list[Member]` — SECTION_LEADER submitter → all admins; MEMBER or ADMIN submitter → their section leader (single-item list); empty/vacant leader → all admins (fallback).
-  - `can_vet(database_session, actor, attendance_record) -> bool` — actor in `resolve_approvers` for the record's member, OR actor is ADMIN (admins may vet anything).
+  - `can_vet(database_session, actor, attendance_record) -> bool` — False unless `actor.status == MemberStatus.ACTIVE` (a removed/pending actor can never vet); actor in resolve_approvers for the record's member, OR actor is ADMIN — but never for the actor's own record (always False if actor's id matches the attendance member's id).
   - `approve_reason(database_session, actor, attendance_record) -> None` — requires `can_vet` (raises `PermissionError`) and `reason_status == PENDING` (raises `ValueError`); sets APPROVED; audits `vetting.approve`.
   - `reject_reason(database_session, actor, attendance_record) -> None` — same checks; sets REJECTED; audits.
   - `list_pending_for_approver(database_session, approver) -> list[Attendance]` — PENDING rows the approver may vet: ADMIN → all pending; SECTION_LEADER → pending rows of members in their section (excluding their own rows).
@@ -2028,7 +2101,7 @@ Expected: FAIL with `ImportError`
 
 `app/services/vetting.py`:
 ```python
-from app.db.models import Attendance, Member, MemberRole, ReasonStatus
+from app.db.models import Attendance, Member, MemberRole, MemberStatus, ReasonStatus
 from app.services.audit import record_audit
 from app.services.members import find_section_leader, list_admins
 
@@ -2045,6 +2118,10 @@ def resolve_approvers(database_session, submitting_member):
 
 
 def can_vet(database_session, actor, attendance_record):
+    if actor.status != MemberStatus.ACTIVE:
+        return False
+    if attendance_record.member_id == actor.id:
+        return False
     if actor.role == MemberRole.ADMIN:
         return True
     target_member = database_session.get(Member, attendance_record.member_id)
@@ -2349,7 +2426,11 @@ def semester_csv_bytes(database_session, semester):
         if member.section_group_id is None:
             section_name = ""
         else:
-            section_name = database_session.get(Group, member.section_group_id).name
+            section_group = database_session.get(Group, member.section_group_id)
+            if section_group is None:
+                section_name = ""
+            else:
+                section_name = section_group.name
         data_row = [member.full_name, section_name]
         for rehearsal_session in session_list:
             if member.id not in expected_member_ids(database_session, rehearsal_session):
@@ -2549,15 +2630,24 @@ def vetting_inline_keyboard(attendance_id):
 `app/bot/notifications.py`:
 ```python
 from app.bot.keyboards import main_menu_keyboard, vetting_inline_keyboard
+from app.bot.telegram import TelegramApiError
 from app.db.models import Group, Member, ReasonStatus
 from app.services.members import find_section_leader, list_admins
 from app.services.sessions import expected_member_ids
 from app.services.vetting import resolve_approvers
 
 
+def _send_ignoring_delivery_failure(telegram_client, chat_id, text, reply_markup=None):
+    try:
+        telegram_client.send_message(chat_id=chat_id, text=text, reply_markup=reply_markup)
+    except TelegramApiError:
+        pass
+
+
 def notify_admins_of_registration(database_session, telegram_client, new_member):
     for admin in list_admins(database_session):
-        telegram_client.send_message(
+        _send_ignoring_delivery_failure(
+            telegram_client,
             chat_id=admin.telegram_id,
             text=f"New registration: {new_member.full_name} — approve them in the dashboard.",
         )
@@ -2573,7 +2663,8 @@ def notify_approvers_of_reason(database_session, telegram_client, attendance_rec
         f"{rehearsal_session.title} {rehearsal_session.session_date}: \"{attendance_record.reason}\""
     )
     for approver in resolve_approvers(database_session, submitting_member):
-        telegram_client.send_message(
+        _send_ignoring_delivery_failure(
+            telegram_client,
             chat_id=approver.telegram_id,
             text=notification_text,
             reply_markup=vetting_inline_keyboard(attendance_record.id),
@@ -2582,7 +2673,8 @@ def notify_approvers_of_reason(database_session, telegram_client, attendance_rec
 
 def notify_member_of_decision(database_session, telegram_client, attendance_record, decision_text):
     submitting_member = database_session.get(Member, attendance_record.member_id)
-    telegram_client.send_message(
+    _send_ignoring_delivery_failure(
+        telegram_client,
         chat_id=submitting_member.telegram_id,
         text=decision_text,
     )
@@ -2591,7 +2683,8 @@ def notify_member_of_decision(database_session, telegram_client, attendance_reco
 def send_session_open_prompt(database_session, telegram_client, settings, rehearsal_session):
     for member_id in expected_member_ids(database_session, rehearsal_session):
         member = database_session.get(Member, member_id)
-        telegram_client.send_message(
+        _send_ignoring_delivery_failure(
+            telegram_client,
             chat_id=member.telegram_id,
             text=(
                 f"{rehearsal_session.title} today {rehearsal_session.start_time:%H:%M} @ "
@@ -2630,7 +2723,8 @@ def send_close_digests(database_session, telegram_client, rehearsal_session):
             if attendance_record.reason_status == ReasonStatus.PENDING:
                 num_pending += 1
         section_group = database_session.get(Group, section_group_id)
-        telegram_client.send_message(
+        _send_ignoring_delivery_failure(
+            telegram_client,
             chat_id=section_leader.telegram_id,
             text=(
                 f"{rehearsal_session.title} closed — {section_group.name}: "
@@ -2682,6 +2776,17 @@ def handle_full_name(database_session, telegram_client, member, message_text):
 
 
 def handle_section_choice(database_session, telegram_client, member, section_group_id, callback_query_id):
+    pending_action = members_service.read_pending_action(member)
+    if pending_action is None or pending_action.get("kind") != "awaiting_section_choice":
+        telegram_client.answer_callback_query(
+            callback_query_id,
+            text="You're already registered — ask an admin to change your section.",
+        )
+        return
+    valid_section_ids = [section_group.id for section_group in members_service.list_sections(database_session)]
+    if section_group_id not in valid_section_ids:
+        telegram_client.answer_callback_query(callback_query_id, text="That section is no longer available.")
+        return
     members_service.assign_registration_section(database_session, member, section_group_id)
     telegram_client.answer_callback_query(callback_query_id)
     telegram_client.send_message(
@@ -3054,6 +3159,9 @@ def handle_checkin_session_choice(database_session, telegram_client, member, ses
     if pending_action is None or pending_action.get("kind") != "choose_checkin_session":
         return
     rehearsal_session = database_session.get(RehearsalSession, session_id)
+    if rehearsal_session is None:
+        telegram_client.answer_callback_query(callback_query_id, text="Session not found.")
+        return
     members_service.set_pending_action(database_session, member, None)
     _complete_checkin(
         database_session,
@@ -3149,11 +3257,14 @@ def handle_cant_attend(database_session, telegram_client, member):
 
 def handle_absence_session_choice(database_session, telegram_client, member, session_id, callback_query_id):
     telegram_client.answer_callback_query(callback_query_id)
+    rehearsal_session = database_session.get(RehearsalSession, session_id)
+    if rehearsal_session is None:
+        telegram_client.answer_callback_query(callback_query_id, text="Session not found.")
+        return
     members_service.set_pending_action(database_session, member, {
         "kind": "awaiting_absence_reason",
         "session_id": session_id,
     })
-    rehearsal_session = database_session.get(RehearsalSession, session_id)
     telegram_client.send_message(
         chat_id=member.telegram_id,
         text=f"Declaring absence for {rehearsal_session.title} {rehearsal_session.session_date}. What's your reason?",
@@ -3198,8 +3309,8 @@ git commit -m "Add check-in and absence bot handlers"
 **Interfaces:**
 - Consumes: vetting service (Task 8), notifications (Task 10), dispatcher (Task 10), `Settings` (Task 1), `build_session_factory` (Task 2).
 - Produces: `vetting.handle_vet_callback(database_session, telegram_client, actor, attendance_id, decision, callback_query_id)` — loads record; approve/reject via service; `PermissionError` → answer callback "Not allowed"; `ValueError` → "Already vetted"; success → answer callback "Done" + `notify_member_of_decision` ("Your reason for {title} was approved ✅" / "…rejected — your section leader will follow up ❌").
-- Produces: `create_app(settings=None, session_factory=None, telegram_client=None) -> FastAPI` in `app.main` — stores the three on `app.state`; when arguments are None builds real ones from `load_settings()`; registers webhook router; startup handler calls `telegram_client.set_webhook(f"{settings.app_base_url}/webhook", settings.webhook_secret)` only when `settings.app_base_url` and `settings.bot_token` are both non-empty.
-- Produces: `POST /webhook` in `app.webhook` — rejects with 403 unless header `X-Telegram-Bot-Api-Secret-Token` equals `settings.webhook_secret`; opens a DB session from `app.state.session_factory`, calls `handle_update`, commits, closes, returns `{"ok": True}`.
+- Produces: `create_app(settings=None, session_factory=None, telegram_client=None) -> FastAPI` in `app.main` — stores the three on `app.state`; when arguments are None builds real ones from `load_settings()`; registers webhook router; startup handler calls `telegram_client.set_webhook(f"{settings.app_base_url}/webhook", settings.webhook_secret)` only when `settings.app_base_url` and `settings.bot_token` are both non-empty. As of Task 19, `create_app` also fails fast: when `settings.app_base_url != ""` (the production signal) it raises `RuntimeError` if `webhook_secret` or `session_cookie_secret` is empty, so a misconfigured production deploy cannot silently boot with blank secrets.
+- Produces: `POST /webhook` in `app.webhook` — rejects with 403 unless header `X-Telegram-Bot-Api-Secret-Token` equals `settings.webhook_secret`; opens a DB session from `app.state.session_factory`, calls `handle_update` inside a try/except that rolls back and logs (but always returns `{"ok": True}`) so one poison update cannot stall the bot, commits on success, closes, returns `{"ok": True}`.
 - Produces: `python -m app.dev_poll` — long-polling loop for local dev (no test; manual tool).
 
 - [ ] **Step 1: Write the failing tests**
@@ -3354,9 +3465,13 @@ def handle_vet_callback(database_session, telegram_client, actor, attendance_id,
 
 `app/webhook.py`:
 ```python
+import logging
+
 from fastapi import APIRouter, HTTPException, Request
 
 from app.bot.dispatcher import handle_update
+
+logger = logging.getLogger(__name__)
 
 webhook_router = APIRouter()
 
@@ -3376,10 +3491,15 @@ def receive_webhook(request: Request, update: dict):
             update,
         )
         database_session.commit()
+    except Exception:
+        database_session.rollback()
+        logger.exception("webhook update handling failed")
     finally:
         database_session.close()
     return {"ok": True}
 ```
+
+Note: the handler call is wrapped in a catch-all `except Exception` so a single malformed/poison update cannot stall the bot — Telegram always gets `{"ok": True}` (HTTP 200) so it will not endlessly redeliver the same failing update; the exception is logged via `logger.exception` for operator visibility. This guard was added during the final pre-merge review pass (see "Final review hardening" note at the end of Task 18).
 
 `app/main.py`:
 ```python
@@ -3396,6 +3516,11 @@ from app.webhook import webhook_router
 def create_app(settings=None, session_factory=None, telegram_client=None):
     if settings is None:
         settings = load_settings()
+    if settings.app_base_url != "":
+        if settings.webhook_secret == "":
+            raise RuntimeError("WEBHOOK_SECRET must be set when APP_BASE_URL is configured")
+        if settings.session_cookie_secret == "":
+            raise RuntimeError("SESSION_COOKIE_SECRET must be set when APP_BASE_URL is configured")
     if session_factory is None:
         database_engine = create_database_engine(settings.database_url)
         session_factory = build_session_factory(database_engine)
@@ -3419,7 +3544,7 @@ def create_app(settings=None, session_factory=None, telegram_client=None):
 app = create_app()
 ```
 
-**Note:** `TEST_SETTINGS.app_base_url` is non-empty but `RecordingTelegramClient.call_method` records instead of hitting the network, so lifespan startup is safe in tests.
+**Note:** `TEST_SETTINGS.app_base_url` is non-empty but `RecordingTelegramClient.call_method` records instead of hitting the network, so lifespan startup is safe in tests. `TEST_SETTINGS` also carries non-empty `webhook_secret` and `session_cookie_secret` so it satisfies the production-secrets guard above (added during the final pre-merge review pass, see "Final review hardening" note at the end of Task 18) — a `Settings` with `app_base_url` set but either secret blank raises `RuntimeError` before the app is built.
 
 `app/dev_poll.py`:
 ```python
@@ -3479,7 +3604,7 @@ git commit -m "Add vetting callbacks, webhook route, app factory, and dev poller
 
 **Interfaces:**
 - Consumes: sessions service (Task 6), notifications (Task 10), `now_singapore` (Task 1).
-- Produces: `run_session_transitions(session_factory, telegram_client, settings) -> None` — one sweep: opens every session in `list_sessions_awaiting_open(now)` (calls `open_session` + `send_session_open_prompt`), closes every session in `list_sessions_awaiting_close(now)` (calls `close_session` + `send_close_digests`), commits.
+- Produces: `run_session_transitions(session_factory, telegram_client, settings) -> None` — one sweep: opens every session in `list_sessions_awaiting_open(now)` (calls `open_session`, commits immediately, then calls `send_session_open_prompt`), closes every session in `list_sessions_awaiting_close(now)` (calls `close_session`, commits immediately, then calls `send_close_digests`). Commits each transition before sending its notification, ensuring state persists even if a notification send fails mid-sweep.
 - Produces: `start_scheduler(session_factory, telegram_client, settings) -> BackgroundScheduler` — APScheduler `BackgroundScheduler` with an interval job every 60 seconds running `run_session_transitions`.
 
 - [ ] **Step 1: Write the failing test**
@@ -3568,11 +3693,12 @@ def run_session_transitions(session_factory, telegram_client, settings):
         current_time = now_singapore()
         for rehearsal_session in list_sessions_awaiting_open(database_session, current_time):
             open_session(database_session, rehearsal_session)
+            database_session.commit()
             send_session_open_prompt(database_session, telegram_client, settings, rehearsal_session)
         for rehearsal_session in list_sessions_awaiting_close(database_session, current_time):
             close_session(database_session, rehearsal_session)
+            database_session.commit()
             send_close_digests(database_session, telegram_client, rehearsal_session)
-        database_session.commit()
     finally:
         database_session.close()
 
@@ -3721,8 +3847,15 @@ def _verify_hash_and_age(fields, received_hash, secret_key, current_unix_time, m
     auth_date_text = fields.get("auth_date")
     if auth_date_text is None:
         raise WebAuthError("missing auth_date")
-    if current_unix_time - int(auth_date_text) > max_age_seconds:
+    try:
+        auth_date_value = int(auth_date_text)
+    except ValueError as parse_error:
+        raise WebAuthError("invalid auth_date") from parse_error
+    auth_age_seconds = current_unix_time - auth_date_value
+    if auth_age_seconds > max_age_seconds:
         raise WebAuthError("auth data too old")
+    if auth_age_seconds < 0:
+        raise WebAuthError("auth data is from the future")
 
 
 def verify_init_data(init_data, bot_token, current_unix_time, max_age_seconds=86400):
@@ -3733,7 +3866,10 @@ def verify_init_data(init_data, bot_token, current_unix_time, max_age_seconds=86
     secret_key = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
     _verify_hash_and_age(parsed_fields, received_hash, secret_key, current_unix_time, max_age_seconds)
     if "user" in parsed_fields:
-        parsed_fields["user"] = json.loads(parsed_fields["user"])
+        try:
+            parsed_fields["user"] = json.loads(parsed_fields["user"])
+        except ValueError as decode_error:
+            raise WebAuthError("invalid user payload") from decode_error
     return parsed_fields
 
 
@@ -3758,7 +3894,10 @@ def read_session_cookie_value(cookie_value, cookie_secret, max_age_seconds=43200
         cookie_payload = serializer.loads(cookie_value, max_age=max_age_seconds)
     except (BadSignature, SignatureExpired) as signature_error:
         raise WebAuthError("invalid session cookie") from signature_error
-    return cookie_payload["member_id"]
+    member_id = cookie_payload.get("member_id")
+    if member_id is None:
+        raise WebAuthError("session cookie missing member_id")
+    return member_id
 ```
 
 `app/web/deps.py`:
@@ -3774,6 +3913,9 @@ def get_database_session(request: Request):
     try:
         yield database_session
         database_session.commit()
+    except Exception:
+        database_session.rollback()
+        raise
     finally:
         database_session.close()
 
@@ -4023,9 +4165,12 @@ def login_with_init_data(
         return PlainTextResponse("Ask an admin to approve your registration.", status_code=403)
     redirect_response = RedirectResponse("/app", status_code=303)
     cookie_value = create_session_cookie_value(member.id, settings.session_cookie_secret)
-    redirect_response.set_cookie(SESSION_COOKIE_NAME, cookie_value, httponly=True, samesite="lax")
+    cookie_is_secure = settings.app_base_url.startswith("https")
+    redirect_response.set_cookie(SESSION_COOKIE_NAME, cookie_value, httponly=True, samesite="lax", secure=cookie_is_secure)
     return redirect_response
 ```
+
+**Note:** `secure=cookie_is_secure` was added during the final pre-merge review pass (see "Final review hardening" note at the end of Task 18) so the session cookie carries the `Secure` attribute whenever the deployment's `APP_BASE_URL` is HTTPS (i.e. in production), preventing it from ever being sent over a plaintext connection.
 
 `app/web/routes/home.py`:
 ```python
@@ -4373,7 +4518,7 @@ def reject_from_web(
 ```python
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 
-from app.db.models import Attendance, Group, MemberRole
+from app.db.models import Attendance, AttendanceStatus, Group, Member, MemberRole, ReasonStatus
 from app.services.attendance import edit_attendance
 from app.services.sessions import get_active_semester
 from app.services.stats import grid_data
@@ -4386,6 +4531,15 @@ CELL_CSS_CLASS_BY_KEY = {
     "late": "cell-late",
     "absent_ok": "cell-absent-ok",
     "absent_bad": "cell-absent-bad",
+}
+
+ALLOWED_ATTENDANCE_STATUSES = {AttendanceStatus.PRESENT, AttendanceStatus.LATE, AttendanceStatus.ABSENT}
+ALLOWED_REASON_STATUSES = {
+    ReasonStatus.NONE,
+    ReasonStatus.UNEXCUSED,
+    ReasonStatus.PENDING,
+    ReasonStatus.APPROVED,
+    ReasonStatus.REJECTED,
 }
 
 
@@ -4407,6 +4561,18 @@ def _resolve_grid_scope(database_session, current_member, requested_group_id):
             return None
         return database_session.get(Group, requested_group_id)
     return database_session.get(Group, current_member.section_group_id)
+
+
+def _actor_may_touch_record(database_session, current_member, attendance_record):
+    if current_member.role == MemberRole.ADMIN:
+        return True
+    target_member = database_session.get(Member, attendance_record.member_id)
+    actor_leads_target_section = (
+        current_member.role == MemberRole.SECTION_LEADER
+        and current_member.section_group_id is not None
+        and current_member.section_group_id == target_member.section_group_id
+    )
+    return actor_leads_target_section
 
 
 @grid_router.get("/app/grid")
@@ -4447,6 +4613,8 @@ def grid_cell_edit_form(
     attendance_record = database_session.get(Attendance, attendance_id)
     if attendance_record is None:
         raise HTTPException(status_code=404, detail="record not found")
+    if not _actor_may_touch_record(database_session, current_member, attendance_record):
+        raise HTTPException(status_code=403, detail="not allowed to view this member's attendance")
     return request.app.state.templates.TemplateResponse(
         request, "grid_cell_form.html", {"attendance_record": attendance_record}
     )
@@ -4466,6 +4634,10 @@ def grid_cell_update(
     attendance_record = database_session.get(Attendance, attendance_id)
     if attendance_record is None:
         raise HTTPException(status_code=404, detail="record not found")
+    if status not in ALLOWED_ATTENDANCE_STATUSES:
+        raise HTTPException(status_code=400, detail="invalid status")
+    if reason_status not in ALLOWED_REASON_STATUSES:
+        raise HTTPException(status_code=400, detail="invalid reason status")
     if reason == "":
         reason_value = None
     else:
@@ -4479,6 +4651,8 @@ def grid_cell_update(
         {"attendance_record": attendance_record, "cell_css_class": cell_css_class},
     )
 ```
+
+**Post-review fixes (findings from task-16 code review):** the GET edit-form route now enforces the same-section rule via `_actor_may_touch_record` (previously gated only by `require_leader_or_admin`, letting any section leader fetch another section's attendance record and read its reason text). The POST update route now whitelists `status` and `reason_status` against `ALLOWED_ATTENDANCE_STATUSES` / `ALLOWED_REASON_STATUSES` before calling `edit_attendance`, rejecting unknown values with 400 instead of writing them to the DB. See `tests/test_web_grid.py::test_leader_cannot_open_other_sections_edit_form` and `tests/test_web_grid.py::test_cell_update_rejects_unknown_status`.
 
 `app/web/templates/grid.html`:
 ```html
@@ -4576,11 +4750,11 @@ git commit -m "Add vetting queue and attendance grid dashboard pages"
 **Interfaces:**
 - Consumes: stats/export services (Task 9), members service (Task 5), sessions service (Task 6), deps (Task 14), config defaults (Task 1).
 - Produces routes:
-  - `GET /app/stats` — leader: own section table (name, P, L, A excused, A unexcused, rate) + Chart.js bar chart of rates; admin: same for all sections stacked. Chart data passed as JSON via `<script>` tag.
-  - `GET /app/admin/members` — admin; lists pending members with Approve button (htmx POST `/app/admin/members/{member_id}/approve`), active members with role `<select>` (POST `/app/admin/members/{member_id}/role`) and section `<select>` (POST `/app/admin/members/{member_id}/section`).
-  - `GET /app/admin/groups` + `POST /app/admin/groups` (form: `name`, `kind`) + `POST /app/admin/groups/{group_id}/membership` (multi-checkbox `member_ids`).
+  - `GET /app/stats` — leader: own section table (name, P, L, A excused, A unexcused, rate) + Chart.js bar chart of rates; admin: same for all sections stacked. Chart data (`chart_labels`/`chart_values` lists) is rendered into the `<script>` tag with Jinja's `tojson` filter (escapes `<`, `>`, `&` so a hostile `full_name` like `</script><script>...` cannot break out of the script context — do NOT pre-serialize with `json.dumps` in the route and mark `| safe` in the template, that reintroduces stored XSS). A section leader with no `section_group_id` (or a dangling one) gets an empty `section_blocks` list instead of a 500.
+  - `GET /app/admin/members` — admin; lists pending members with Approve button (htmx POST `/app/admin/members/{member_id}/approve`), active members with role `<select>` (POST `/app/admin/members/{member_id}/role`) and section `<select>` (POST `/app/admin/members/{member_id}/section`). `role` is checked against `ALLOWED_MEMBER_ROLES = {MEMBER, SECTION_LEADER, ADMIN}` — unknown values are rejected with 400 before reaching the service. `section_group_id` must resolve to an existing `Group` whose `kind == GroupKind.SECTION` — a missing group is a 404, a non-section (e.g. custom) group is a 400.
+  - `GET /app/admin/groups` + `POST /app/admin/groups` (form: `name`, `kind`) + `POST /app/admin/groups/{group_id}/membership` (multi-checkbox `member_ids`). `kind` is checked against `ALLOWED_GROUP_KINDS = {SECTION, CUSTOM}` — unknown values are rejected with 400 before the group is created.
   - `GET /app/admin/sessions` + `POST /app/admin/sessions` (form: `title`, `session_date`, `start_time`, `end_time`, `group_id` (empty = whole ensemble), `venue_name`, `venue_lat`, `venue_lng`, `radius_m` default `DEFAULT_CHECKIN_RADIUS_M`, `grace_minutes` default `DEFAULT_GRACE_MINUTES`) — requires an active semester, else error text.
-  - `GET /app/admin/semester` + `POST /app/admin/semester` (create: `name`, `start_date`, `end_date`) + `POST /app/admin/semester/{semester_id}/close` (marks CLOSED after closing any OPEN sessions via `close_session`, then redirects to export) + `GET /app/admin/semester/{semester_id}/export.csv` (streams `semester_csv_bytes` as `text/csv` attachment).
+  - `GET /app/admin/semester` + `POST /app/admin/semester` (create: `name`, `start_date`, `end_date`) + `POST /app/admin/semester/{semester_id}/close` (400 if the semester is not currently `ACTIVE` — guards against double-close; otherwise closes any OPEN sessions via `close_session`, marks the semester CLOSED, records an audit entry whose `before_payload` captures the real prior status rather than a hardcoded string, then redirects to export) + `GET /app/admin/semester/{semester_id}/export.csv` (streams `semester_csv_bytes` as `text/csv` attachment).
   - `GET /app/admin/audit` — newest-first table of the last 200 `AuditLog` rows (timestamp, actor name, action, entity, entity id, before/after JSON).
   - All admin routes call `require_admin(current_member)`.
 
@@ -5285,6 +5459,49 @@ git add app/web/ app/main.py tests/
 git commit -m "Add stats page and admin dashboard pages with CSV export"
 ```
 
+- [ ] **Step 5: Fix review findings (chart XSS, unvalidated admin form values, semester-close hardening)**
+
+A review of Task 17 found a confirmed stored-XSS in the stats chart payload plus several
+unvalidated admin form values. Fixes, TDD'd with failing tests first:
+
+- `app/web/routes/stats_page.py`: dropped the `json.dumps`-based `chart_labels_json`/
+  `chart_values_json` fields (and the now-unused `json` import); the block dict now carries
+  plain `chart_labels`/`chart_values` lists. `app/web/templates/stats.html` renders them with
+  Jinja's `| tojson` filter instead of `| safe`, so `<`, `>`, `&` in a member's `full_name` are
+  escaped and cannot break out of the `<script>` tag. Also guarded the leader branch: a leader
+  with `section_group_id is None` (or pointing at a deleted group) now gets an empty
+  `section_blocks` list instead of a `None`-lookup crash.
+- `app/web/routes/admin.py`:
+  - `admin_set_role` rejects any `role` not in the new module-level `ALLOWED_MEMBER_ROLES`
+    (`MEMBER`, `SECTION_LEADER`, `ADMIN`) with `400` before calling `members_service.set_member_role`.
+  - `admin_set_section` now loads the target `Group` and 404s if missing, 400s if
+    `group.kind != GroupKind.SECTION` (previously any group id, including a `CUSTOM` committee
+    group, was silently accepted).
+  - `admin_create_group` rejects any `kind` not in `ALLOWED_GROUP_KINDS` (`SECTION`, `CUSTOM`)
+    with `400`.
+  - `admin_close_semester` now 400s if the target semester's `status != SemesterStatus.ACTIVE`
+    (idempotency guard — a semester can no longer be "closed" twice), and the audit entry's
+    `before_payload` captures the real prior status captured before mutation instead of a
+    hardcoded `{"status": "active"}`.
+- Tests (`tests/test_web_stats.py`, `tests/test_web_admin.py`): added
+  `test_stats_chart_payload_escapes_hostile_member_name` (proves the raw XSS payload string is
+  absent from the rendered page), `test_stats_page_handles_sectionless_leader`,
+  `test_admin_set_role_rejects_unknown_role`, `test_admin_set_section_rejects_custom_group`,
+  `test_admin_create_group_rejects_unknown_kind`,
+  `test_admin_close_semester_rejects_already_closed_semester`, and
+  `test_admin_audit_page_shows_recorded_action`. Strengthened
+  `test_admin_creates_session_and_closes_semester_with_csv` to force the created session `OPEN`
+  before closing the semester so `close_session`'s auto-absent sweep path actually runs, then
+  asserts the session lands `CLOSED` and an auto-absent `Attendance` row exists for a member with
+  no record.
+
+Run: `python -m pytest tests/test_web_stats.py tests/test_web_admin.py -v` → 11 passed; full suite
+(`python -m pytest`) → 142 passed (1 known `StarletteDeprecationWarning`).
+```bash
+git add app/web/ tests/ docs/plans/
+git commit -m "Fix chart XSS, validate admin form values, harden semester close"
+```
+
 ---
 
 ### Task 18: Deploy files, README, final verification
@@ -5338,6 +5555,16 @@ Manual E2E (needs real bot token; performed at deploy time, results reported to 
 git add Procfile .python-version README.md
 git commit -m "Add Heroku deploy files and README"
 ```
+
+### Final review hardening (pre-merge)
+
+A whole-branch review before merging `build-attendance-system` to `main` (ahead of go-live for a real 60-person ensemble) found five small, security-relevant gaps. All five are fixed in the code and covered by new tests; this note is the pointer the per-task code listings above reference.
+
+- **F1 — stale registration keyboard let an active member silently reassign their own section.** `app/bot/handlers/registration.py::handle_section_choice` now rejects the `regsection:` callback unless the member's `pending_action.kind == "awaiting_section_choice"` (answers "You're already registered — ask an admin to change your section." otherwise), and validates the chosen `section_group_id` against `members_service.list_sections` (answers "That section is no longer available." if not). Covered by `tests/test_bot_registration.py::test_active_member_stale_section_callback_rejected` and `::test_pending_member_invalid_section_callback_rejected`.
+- **F2 — webhook had no catch-all; one poison update could stall the bot.** `app/webhook.py::receive_webhook` now wraps `handle_update` in `try/except Exception` — rolls back, logs via `logger.exception`, and still returns `{"ok": True}` (HTTP 200) so Telegram never redelivers the same failing update. Additionally, `app/bot/handlers/checkin.py::handle_checkin_session_choice` and `app/bot/handlers/absence.py::handle_absence_session_choice` now guard `database_session.get(RehearsalSession, session_id)` — if `None`, they answer the callback with "Session not found." and return, instead of raising `AttributeError` on a bad/stale session id. Covered by `tests/test_webhook.py::test_webhook_poison_update_still_returns_200`, `tests/test_bot_checkin.py::test_checkin_session_choice_missing_session_answers_not_found`, `tests/test_bot_absence.py::test_absence_session_choice_missing_session_answers_not_found`.
+- **F3 — production could boot with empty secrets.** `app/main.py::create_app` now fails fast: once `settings` is resolved, if `settings.app_base_url != ""` (the production signal) it raises `RuntimeError` when `webhook_secret` or `session_cookie_secret` is empty. Covered by `tests/test_main.py`.
+- **F4 — session cookie missing `Secure` on HTTPS.** `app/web/routes/auth_routes.py::login_with_init_data` now computes `cookie_is_secure = settings.app_base_url.startswith("https")` and passes `secure=cookie_is_secure` to `set_cookie`. Covered by `tests/test_web_auth_routes.py::test_successful_initdata_login_sets_secure_cookie`.
+- **F5 — `can_vet` ignored actor status; a removed admin kept bot-side vetting power.** `app/services/vetting.py::can_vet` now returns `False` immediately when `actor.status != MemberStatus.ACTIVE`, before any role/approver checks. Covered by `tests/test_vetting_service.py::test_removed_admin_cannot_vet`.
 
 ---
 
