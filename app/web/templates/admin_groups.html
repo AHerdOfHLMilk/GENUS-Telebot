@@ -11,18 +11,10 @@
 </form>
 <h2>Groups</h2>
 {% for group in all_groups %}
-<h3>{{ group.name }} ({{ group.kind }})</h3>
-{% if group.kind == "custom" %}
-<form method="post" action="/app/admin/groups/{{ group.id }}/membership">
-  {% for active_member in active_members %}
-    <label style="display:inline-block;margin-right:0.8rem">
-      <input type="checkbox" name="member_ids" value="{{ active_member.id }}"
-        {% if active_member.id in membership_by_group_id[group.id] %}checked{% endif %}>
-      {{ active_member.full_name }}
-    </label>
-  {% endfor %}
-  <div><button type="submit">Save membership</button></div>
-</form>
-{% endif %}
+<h3 hx-get="/app/admin/groups/{{ group.id }}/panel"
+    hx-target="#group-panel-{{ group.id }}"
+    hx-swap="innerHTML"
+    style="cursor:pointer">{{ group.name }} ({{ group.kind }})</h3>
+<div id="group-panel-{{ group.id }}"></div>
 {% endfor %}
 {% endblock %}

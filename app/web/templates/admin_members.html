@@ -1,10 +1,20 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>Pending approval</h2>
-{% for pending_member in pending_members %}
-<form method="post" action="/app/admin/members/{{ pending_member.id }}/approve" style="margin-bottom:0.4rem">
-  {{ pending_member.full_name }} — <button type="submit">Approve</button>
-</form>
+{% for applicant in pending_applicants %}
+<div style="border:1px solid #ccc;border-radius:6px;padding:0.6rem;margin-bottom:0.6rem;max-width:24rem">
+  <div><strong>{{ applicant.member.full_name }}</strong></div>
+  <div>Section: {{ applicant.section_name }}</div>
+  <div>Telegram ID: {{ applicant.member.telegram_id }}</div>
+  <div style="margin-top:0.4rem">
+    <form method="post" action="/app/admin/members/{{ applicant.member.id }}/approve" style="display:inline">
+      <button type="submit">Approve</button>
+    </form>
+    <form method="post" action="/app/admin/members/{{ applicant.member.id }}/reject" style="display:inline">
+      <button type="submit">Reject</button>
+    </form>
+  </div>
+</div>
 {% else %}<p>None pending.</p>{% endfor %}
 <h2>Active members</h2>
 <table>
