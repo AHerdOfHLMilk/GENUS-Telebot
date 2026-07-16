@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Create saved place</h2>
+<form method="post" action="/app/admin/places">
+  <input type="text" name="name" placeholder="Name" required>
+  <input type="text" name="latitude" placeholder="Latitude" required>
+  <input type="text" name="longitude" placeholder="Longitude" required>
+  <button type="submit">Create</button>
+</form>
+<h2>Saved places</h2>
+<table>
+  <tr><th>Name</th><th>Latitude</th><th>Longitude</th><th></th></tr>
+  {% for saved_place in saved_places %}
+  <tr>
+    <td>{{ saved_place.name }}</td>
+    <td>{{ saved_place.latitude }}</td>
+    <td>{{ saved_place.longitude }}</td>
+    <td>
+      <form method="post" action="/app/admin/places/{{ saved_place.id }}/delete">
+        <button type="submit">Delete</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}
