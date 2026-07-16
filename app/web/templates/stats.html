@@ -22,8 +22,8 @@
   new Chart(document.getElementById("chart-{{ block.section_group.id }}"), {
     type: "bar",
     data: {
-      labels: {{ block.chart_labels_json | safe }},
-      datasets: [{label: "Attendance %", data: {{ block.chart_values_json | safe }}}]
+      labels: {{ block.chart_labels | tojson }},
+      datasets: [{label: "Attendance %", data: {{ block.chart_values | tojson }}}]
     },
     options: {scales: {y: {min: 0, max: 100}}}
   });

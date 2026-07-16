@@ -1,5 +1,3 @@
-import json
-
 from fastapi import APIRouter, Depends, Request
 
 from app.db.models import Group, GroupKind, MemberRole
@@ -25,7 +23,14 @@ def stats_page(
                 database_session.query(Group).filter_by(kind=GroupKind.SECTION, active=True).order_by(Group.name).all()
             )
         else:
-            section_groups = [database_session.get(Group, current_member.section_group_id)]
+            if current_member.section_group_id is None:
+                section_group = None
+            else:
+                section_group = database_session.get(Group, current_member.section_group_id)
+            if section_group is None:
+                section_groups = []
+            else:
+                section_groups = [section_group]
         for section_group in section_groups:
             stats_rows = section_stats(database_session, section_group, active_semester)
             chart_labels = []
@@ -36,8 +41,8 @@ def stats_page(
             section_blocks.append({
                 "section_group": section_group,
                 "stats_rows": stats_rows,
-                "chart_labels_json": json.dumps(chart_labels),
-                "chart_values_json": json.dumps(chart_values),
+                "chart_labels": chart_labels,
+                "chart_values": chart_values,
             })
     return request.app.state.templates.TemplateResponse(
         request, "stats.html",

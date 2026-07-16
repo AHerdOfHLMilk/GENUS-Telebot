@@ -4,13 +4,16 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
 from app.config import DEFAULT_CHECKIN_RADIUS_M, DEFAULT_GRACE_MINUTES
-from app.db.models import Group, GroupKind, GroupMember, Member, MemberStatus, Semester, SessionStatus
+from app.db.models import Group, GroupKind, GroupMember, Member, MemberRole, MemberStatus, Semester, SessionStatus
 from app.services import members as members_service
 from app.services import sessions as sessions_service
 from app.services.export import semester_csv_bytes
 from app.web.deps import get_current_member, get_database_session, require_admin
 
 admin_router = APIRouter()
+
+ALLOWED_MEMBER_ROLES = {MemberRole.MEMBER, MemberRole.SECTION_LEADER, MemberRole.ADMIN}
+ALLOWED_GROUP_KINDS = {GroupKind.SECTION, GroupKind.CUSTOM}
 
 
 @admin_router.get("/app/admin/members")
@@ -56,6 +59,8 @@ def admin_set_role(
     current_member=Depends(get_current_member),
 ):
     require_admin(current_member)
+    if role not in ALLOWED_MEMBER_ROLES:
+        raise HTTPException(status_code=400, detail="invalid role")
     target_member = database_session.get(Member, member_id)
     if target_member is None:
         raise HTTPException(status_code=404)
@@ -74,6 +79,11 @@ def admin_set_section(
     target_member = database_session.get(Member, member_id)
     if target_member is None:
         raise HTTPException(status_code=404)
+    target_group = database_session.get(Group, section_group_id)
+    if target_group is None:
+        raise HTTPException(status_code=404)
+    if target_group.kind != GroupKind.SECTION:
+        raise HTTPException(status_code=400, detail="not a section group")
     members_service.set_member_section(database_session, current_member, target_member, section_group_id)
     return RedirectResponse("/app/admin/members", status_code=303)
 
@@ -110,6 +120,8 @@ def admin_create_group(
     current_member=Depends(get_current_member),
 ):
     require_admin(current_member)
+    if kind not in ALLOWED_GROUP_KINDS:
+        raise HTTPException(status_code=400, detail="invalid group kind")
     members_service.create_group(database_session, current_member, name, kind)
     return RedirectResponse("/app/admin/groups", status_code=303)
 
@@ -248,6 +260,9 @@ def admin_close_semester(
     target_semester = database_session.get(Semester, semester_id)
     if target_semester is None:
         raise HTTPException(status_code=404)
+    if target_semester.status != SemesterStatus.ACTIVE:
+        raise HTTPException(status_code=400, detail="semester is not active")
+    previous_status = target_semester.status
     open_sessions = (
         database_session.query(RehearsalSession)
         .filter_by(semester_id=target_semester.id, status=SessionStatus.OPEN)
@@ -262,8 +277,8 @@ def admin_close_semester(
         action="semester.close",
         entity="semester",
         entity_id=target_semester.id,
-        before_payload={"status": "active"},
-        after_payload={"status": "closed"},
+        before_payload={"status": previous_status},
+        after_payload={"status": target_semester.status},
     )
     return RedirectResponse(f"/app/admin/semester/{semester_id}/export.csv", status_code=303)
 
