@@ -17,11 +17,14 @@ htmlcov/
 *.db
 *.sqlite3
 
-# Claude tooling — private configs, kept out of the public repo
+# Claude tooling — private configs, kept out of the public repo.
+# CLAUDE.md (project catch-up doc) and the single handoff file ARE tracked
+# so a fresh machine/session can get up to speed; everything else stays private.
 .claude/
-CLAUDE.md
-.remember/
 .mcp.json
+.remember/*
+!.remember/remember.md
+# .superpowers/ (build scaffolding) is ignored below; secrets/*.db above stay ignored
 
 # OS / editor
 .DS_Store
