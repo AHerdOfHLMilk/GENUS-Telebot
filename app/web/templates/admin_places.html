@@ -8,6 +8,7 @@
   <button type="submit">Create</button>
 </form>
 <h2>Saved places</h2>
+{% if saved_places %}
 <table>
   <tr><th>Name</th><th>Latitude</th><th>Longitude</th><th></th></tr>
   {% for saved_place in saved_places %}
@@ -16,11 +17,13 @@
     <td>{{ saved_place.latitude }}</td>
     <td>{{ saved_place.longitude }}</td>
     <td>
-      <form method="post" action="/app/admin/places/{{ saved_place.id }}/delete">
+      <form method="post" action="/app/admin/places/{{ saved_place.id }}/delete"
+            onsubmit="return confirm('Delete this saved place?')">
         <button type="submit">Delete</button>
       </form>
     </td>
   </tr>
   {% endfor %}
 </table>
+{% else %}<p>No saved places yet.</p>{% endif %}
 {% endblock %}

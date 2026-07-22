@@ -72,6 +72,8 @@ def admin_reject_member(
     target_member = database_session.get(Member, member_id)
     if target_member is None:
         raise HTTPException(status_code=404)
+    if target_member.status != MemberStatus.PENDING:
+        raise HTTPException(status_code=400, detail="only pending applicants can be rejected")
     members_service.remove_member(database_session, current_member, target_member)
     return RedirectResponse("/app/admin/members", status_code=303)
 
@@ -144,21 +146,6 @@ def admin_create_group(
     return RedirectResponse("/app/admin/groups", status_code=303)
 
 
-@admin_router.post("/app/admin/groups/{group_id}/membership")
-def admin_set_group_membership(
-    group_id: int,
-    member_ids: list[int] = Form([]),
-    database_session=Depends(get_database_session),
-    current_member=Depends(get_current_member),
-):
-    require_admin(current_member)
-    target_group = database_session.get(Group, group_id)
-    if target_group is None:
-        raise HTTPException(status_code=404)
-    members_service.set_group_membership(database_session, current_member, target_group, member_ids)
-    return RedirectResponse("/app/admin/groups", status_code=303)
-
-
 def _group_current_members(database_session, group):
     if group.kind == GroupKind.CUSTOM:
         membership_rows = database_session.query(GroupMember).filter_by(group_id=group.id).all()
@@ -167,13 +154,13 @@ def _group_current_members(database_session, group):
             return []
         return (
             database_session.query(Member)
-            .filter(Member.id.in_(current_member_ids))
+            .filter(Member.id.in_(current_member_ids), Member.status == MemberStatus.ACTIVE)
             .order_by(Member.full_name)
             .all()
         )
     return (
         database_session.query(Member)
-        .filter_by(section_group_id=group.id)
+        .filter_by(section_group_id=group.id, status=MemberStatus.ACTIVE)
         .order_by(Member.full_name)
         .all()
     )
@@ -522,6 +509,8 @@ def admin_create_place(
     current_member=Depends(get_current_member),
 ):
     require_admin(current_member)
+    if name.strip() == "":
+        raise HTTPException(status_code=400, detail="name is required")
     places_service.create_saved_place(database_session, current_member, name=name, latitude=latitude, longitude=longitude)
     return RedirectResponse("/app/admin/places", status_code=303)
 

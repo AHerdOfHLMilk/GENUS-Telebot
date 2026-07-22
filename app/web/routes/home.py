@@ -12,7 +12,7 @@ home_router = APIRouter()
 def _most_recent_status_text(most_recent):
     rehearsal_session, attendance_record = most_recent
     if attendance_record is None:
-        status_text = "Absent (no record)"
+        status_text = "❌ Absent (no record)"
     elif attendance_record.status == AttendanceStatus.PRESENT:
         status_text = "✅ Present"
     elif attendance_record.status == AttendanceStatus.LATE:

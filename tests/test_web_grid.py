@@ -94,6 +94,31 @@ def test_cell_update_present_clears_reason_fields():
     assert reloaded_record.reason is None
 
 
+def test_cell_edit_form_caches_reason_for_restore_after_present_toggle():
+    application, session_factory = _build_web_app()
+    setup_session = session_factory()
+    section_group = make_section(setup_session)
+    section_leader = make_member(setup_session, section_group, role=MemberRole.SECTION_LEADER)
+    member = make_member(setup_session, section_group)
+    semester = make_semester(setup_session)
+    rehearsal_session = make_rehearsal_session(setup_session, semester, status=SessionStatus.CLOSED)
+    attendance_record = make_attendance(
+        setup_session, rehearsal_session, member,
+        status=AttendanceStatus.ABSENT, reason_status=ReasonStatus.UNEXCUSED, reason="old reason",
+    )
+    setup_session.commit()
+    attendance_record_id = attendance_record.id
+    with TestClient(application) as test_client:
+        _login_as(test_client, section_leader)
+        form_response = test_client.get(f"/app/grid/cell/{attendance_record_id}/edit")
+    assert form_response.status_code == 200
+    assert f'var cachedReasonStatus{attendance_record_id} = "unexcused";' in form_response.text
+    assert f'var cachedReason{attendance_record_id} = "old reason";' in form_response.text
+    assert f"reasonStatusSelect.value = cachedReasonStatus{attendance_record_id};" in form_response.text
+    assert f"reasonInput.value = cachedReason{attendance_record_id};" in form_response.text
+    assert "disabled" not in form_response.text
+
+
 def test_cell_update_rejects_unknown_status():
     application, session_factory = _build_web_app()
     setup_session = session_factory()

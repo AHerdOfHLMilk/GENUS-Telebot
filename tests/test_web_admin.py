@@ -217,6 +217,49 @@ def test_group_panel_shows_current_custom_group_members():
     assert "Bob Lim" not in response.text
 
 
+def test_section_group_panel_excludes_pending_member():
+    application, session_factory = _build_web_app()
+    setup_session = session_factory()
+    section_group = make_section(setup_session, name="Guitar 1")
+    admin = make_member(setup_session, section_group, role=MemberRole.ADMIN)
+    active_member = make_member(setup_session, section_group, full_name="Cara Ong")
+    pending_member = make_member(
+        setup_session, section_group, status=MemberStatus.PENDING, full_name="Pending Pat",
+    )
+    setup_session.commit()
+    section_group_id = section_group.id
+    with TestClient(application) as test_client:
+        _login_as(test_client, admin)
+        response = test_client.get(f"/app/admin/groups/{section_group_id}/panel")
+    assert response.status_code == 200
+    assert "Cara Ong" in response.text
+    assert "Pending Pat" not in response.text
+
+
+def test_custom_group_panel_excludes_removed_member():
+    application, session_factory = _build_web_app()
+    setup_session = session_factory()
+    section_group = make_section(setup_session)
+    admin = make_member(setup_session, section_group, role=MemberRole.ADMIN)
+    active_member = make_member(setup_session, section_group, full_name="Alice Tan")
+    removed_member = make_member(
+        setup_session, section_group, status=MemberStatus.REMOVED, full_name="Removed Rita",
+    )
+    custom_group = Group(name="Exco", kind=GroupKind.CUSTOM, active=True)
+    setup_session.add(custom_group)
+    setup_session.flush()
+    setup_session.add(GroupMember(group_id=custom_group.id, member_id=active_member.id))
+    setup_session.add(GroupMember(group_id=custom_group.id, member_id=removed_member.id))
+    setup_session.commit()
+    custom_group_id = custom_group.id
+    with TestClient(application) as test_client:
+        _login_as(test_client, admin)
+        response = test_client.get(f"/app/admin/groups/{custom_group_id}/panel")
+    assert response.status_code == 200
+    assert "Alice Tan" in response.text
+    assert "Removed Rita" not in response.text
+
+
 def test_group_panel_returns_404_for_missing_group():
     application, session_factory = _build_web_app()
     setup_session = session_factory()
@@ -371,6 +414,7 @@ def test_pending_applicant_card_shows_section_and_telegram_id():
     assert "999999" in response.text
     assert "No Section Kid" in response.text
     assert "(none)" in response.text
+    assert "onsubmit=\"return confirm('Reject this applicant? They will be removed.')\"" in response.text
 
 
 def test_admin_rejects_pending_member():
@@ -400,3 +444,20 @@ def test_admin_rejects_returns_404_for_missing_member():
         _login_as(test_client, admin)
         response = test_client.post("/app/admin/members/999999/reject")
     assert response.status_code == 404
+
+
+def test_admin_reject_rejects_active_member():
+    application, session_factory = _build_web_app()
+    setup_session = session_factory()
+    section_group = make_section(setup_session)
+    admin = make_member(setup_session, section_group, role=MemberRole.ADMIN)
+    active_member = make_member(setup_session, section_group, full_name="Already Active")
+    setup_session.commit()
+    active_member_id = active_member.id
+    with TestClient(application) as test_client:
+        _login_as(test_client, admin)
+        response = test_client.post(f"/app/admin/members/{active_member_id}/reject")
+    assert response.status_code == 400
+    check_session = session_factory()
+    reloaded_member = check_session.get(Member, active_member_id)
+    assert reloaded_member.status == MemberStatus.ACTIVE

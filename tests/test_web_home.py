@@ -93,6 +93,21 @@ def test_home_shows_completed_rehearsal_count_and_most_recent_status():
     assert "Late" in response.text
 
 
+def test_home_shows_emoji_for_absent_no_record():
+    application, session_factory = _build_web_app()
+    setup_session = session_factory()
+    section_group = make_section(setup_session)
+    member = make_member(setup_session, section_group)
+    semester = make_semester(setup_session)
+    make_rehearsal_session(setup_session, semester, status=SessionStatus.CLOSED, session_date=date(2026, 8, 7))
+    setup_session.commit()
+    with TestClient(application) as test_client:
+        _login_as(test_client, member)
+        response = test_client.get("/app")
+    assert response.status_code == 200
+    assert "❌ Absent (no record)" in response.text
+
+
 def test_home_shows_none_completed_yet_when_no_closed_sessions():
     application, session_factory = _build_web_app()
     setup_session = session_factory()

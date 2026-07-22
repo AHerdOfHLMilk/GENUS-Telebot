@@ -36,6 +36,7 @@ def test_admin_creates_saved_place_and_it_appears_on_places_page_and_sessions_dr
         places_page_response = test_client.get("/app/admin/places")
         assert places_page_response.status_code == 200
         assert "UCC" in places_page_response.text
+        assert "onsubmit=\"return confirm('Delete this saved place?')\"" in places_page_response.text
 
         sessions_page_response = test_client.get("/app/admin/sessions")
         assert sessions_page_response.status_code == 200
@@ -76,3 +77,34 @@ def test_admin_delete_unknown_saved_place_returns_404():
         _login_as(test_client, admin)
         response = test_client.post("/app/admin/places/999/delete")
     assert response.status_code == 404
+
+
+def test_admin_create_place_rejects_blank_name():
+    application, session_factory = _build_web_app()
+    setup_session = session_factory()
+    section_group = make_section(setup_session)
+    admin = make_member(setup_session, section_group, role=MemberRole.ADMIN)
+    setup_session.commit()
+    with TestClient(application) as test_client:
+        _login_as(test_client, admin)
+        response = test_client.post("/app/admin/places", data={
+            "name": "   ",
+            "latitude": "1.30684",
+            "longitude": "103.77268",
+        })
+    assert response.status_code == 400
+    check_session = session_factory()
+    assert check_session.query(SavedPlace).count() == 0
+
+
+def test_admin_places_page_shows_empty_state_when_none_saved():
+    application, session_factory = _build_web_app()
+    setup_session = session_factory()
+    section_group = make_section(setup_session)
+    admin = make_member(setup_session, section_group, role=MemberRole.ADMIN)
+    setup_session.commit()
+    with TestClient(application) as test_client:
+        _login_as(test_client, admin)
+        response = test_client.get("/app/admin/places")
+    assert response.status_code == 200
+    assert "No saved places yet." in response.text

@@ -15,6 +15,8 @@
     <button type="submit">Save</button>
   </form>
   <script>
+    var cachedReasonStatus{{ attendance_record.id }} = {{ attendance_record.reason_status | tojson }};
+    var cachedReason{{ attendance_record.id }} = {{ (attendance_record.reason or "") | tojson }};
     function applyPresentLock{{ attendance_record.id }}() {
       var statusSelect = document.getElementById("status-{{ attendance_record.id }}");
       var reasonStatusSelect = document.getElementById("reason-status-{{ attendance_record.id }}");
@@ -28,6 +30,8 @@
         reasonInput.style.pointerEvents = "none";
         reasonInput.style.background = "#e9ecef";
       } else {
+        reasonStatusSelect.value = cachedReasonStatus{{ attendance_record.id }};
+        reasonInput.value = cachedReason{{ attendance_record.id }};
         reasonInput.readOnly = false;
         reasonStatusSelect.style.pointerEvents = "";
         reasonStatusSelect.style.background = "";

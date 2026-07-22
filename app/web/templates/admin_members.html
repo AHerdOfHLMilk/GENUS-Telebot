@@ -10,7 +10,8 @@
     <form method="post" action="/app/admin/members/{{ applicant.member.id }}/approve" style="display:inline">
       <button type="submit">Approve</button>
     </form>
-    <form method="post" action="/app/admin/members/{{ applicant.member.id }}/reject" style="display:inline">
+    <form method="post" action="/app/admin/members/{{ applicant.member.id }}/reject" style="display:inline"
+          onsubmit="return confirm('Reject this applicant? They will be removed.')">
       <button type="submit">Reject</button>
     </form>
   </div>
